@@ -8,7 +8,8 @@
     "android": "expo run:android",
     "ios": "expo run:ios",
     "web": "expo start --web",
-    "lint": "expo lint"
+    "lint": "expo lint",
+    "test": "jest --watchAll=false"
   },
   "dependencies": {
     "@expo/metro-runtime": "~6.1.2",
@@ -38,6 +39,7 @@
     "expo-router": "~6.0.23",
     "expo-secure-store": "~15.0.8",
     "expo-splash-screen": "~31.0.13",
+    "expo-sqlite": "~16.0.10",
     "expo-status-bar": "~3.0.9",
     "expo-symbols": "~1.0.8",
     "expo-system-ui": "~6.0.9",
@@ -64,10 +66,12 @@
   },
   "devDependencies": {
     "@babel/core": "^7.25.2",
+    "@types/jest": "^30.0.0",
     "@types/react": "^19.1.13",
     "babel-plugin-react-compiler": "19.0.0-beta-e993439-20250405",
     "eslint": "^9.25.0",
     "eslint-config-expo": "^10.0.0",
+    "jest-expo": "~54.0.17",
     "typescript": "^5.9.2"
   },
   "private": true
