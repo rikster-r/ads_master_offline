@@ -13,21 +13,12 @@ module.exports = {
       package: 'com.riksterr.adsmasteroffline',
       googleServicesFile:
         process.env.GOOGLE_SERVICES_JSON || './google-services.json',
-      permissions: [
-        'android.permission.ACCESS_FINE_LOCATION',
-        'android.permission.ACCESS_COARSE_LOCATION',
-      ],
     },
     ios: {
       supportsTablet: true,
-      infoPlist: {
-        NSLocationWhenInUseUsageDescription:
-          'Для отслеживания вашего местоположения во время работы.',
-      },
     },
     plugins: [
       'expo-router',
-      'expo-location',
       [
         'expo-splash-screen',
         {
@@ -39,7 +30,6 @@ module.exports = {
       ],
       'expo-secure-store',
       'expo-video',
-      'expo-audio',
       [
         'react-native-edge-to-edge',
         {
@@ -47,13 +37,6 @@ module.exports = {
             parentTheme: 'Default',
             enforceNavigationBarContrast: false,
           },
-        },
-      ],
-      [
-        'expo-notifications',
-        {
-          icon: './assets/icons/mainIconWithBackground.png',
-          defaultChannel: 'default',
         },
       ],
       [

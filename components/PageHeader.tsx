@@ -1,10 +1,9 @@
 import React from 'react';
-import { Alert, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { GeistText } from '@/components/GeistText';
 import { UserPopover } from './UserPopover';
 import { useUser } from '@/context/currentUser';
-import { isUser } from '@/lib/roles';
 
 interface PageHeaderProps {
   title: string;
@@ -17,21 +16,12 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
   subtitle,
   showUserButton = true,
 }) => {
-  const { user, logout, shiftActive, endShift } = useUser();
+  const { user, logout } = useUser();
   const [showUserPopover, setShowUserPopover] = React.useState(false);
-  const isUserRole = !!user && isUser(user);
 
   const handleLogout = async () => {
     setShowUserPopover(false);
     await logout();
-  };
-
-  const handleEndShift = () => {
-    setShowUserPopover(false);
-    Alert.alert('Закончить смену?', undefined, [
-      { text: 'Нет', style: 'cancel' },
-      { text: 'Да', style: 'destructive', onPress: () => endShift() },
-    ]);
   };
 
   return (
@@ -70,8 +60,6 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
         user={user}
         onClose={() => setShowUserPopover(false)}
         onLogout={handleLogout}
-        shiftActive={shiftActive}
-        onEndShift={isUserRole ? handleEndShift : undefined}
       />
     </>
   );

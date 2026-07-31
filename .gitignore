@@ -43,3 +43,6 @@ android/
 # google
 ads-master-dfc8b-firebase-adminsdk-fbsvc-43997185eb.json
 google-services.json
+
+# docs
+/docs

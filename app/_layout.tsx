@@ -1,8 +1,6 @@
 import { routes } from '@/constants/roles';
 import { UserProvider, useUser } from '@/context/currentUser';
 import { useAppInitialization } from '@/hooks/useAppInitialization';
-import { isUser } from '@/lib/roles';
-import { LocationTrackingProvider } from '@/components/LocationTrackingProvider';
 import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import * as NavigationBar from 'expo-navigation-bar';
 import { Stack, usePathname } from 'expo-router';
@@ -22,11 +20,7 @@ function AppContent() {
   const pathname = usePathname();
   const { isAppReady, appError } = useAppInitialization();
   const { user } = useUser();
-  const target = !user
-    ? routes.login
-    : !isUser(user)
-      ? routes.adminInitial
-      : routes.userInitial;
+  const target = !user ? routes.login : routes.initial;
 
   useEffect(() => {
     NavigationBar.setButtonStyleAsync('dark');
@@ -46,16 +40,8 @@ function AppContent() {
       <StatusBar style="auto" />
       <Stack screenOptions={{ headerShown: false }} initialRouteName="index">
         <Stack.Screen name="index" />
-        <Stack.Screen name="userRequests" />
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="(auth)" />
-        <Stack.Screen
-          name="(modals)/ImageViewer"
-          options={{
-            presentation: 'transparentModal', // or "modal"
-            animation: 'fade',
-          }}
-        />
       </Stack>
     </>
   );
@@ -67,9 +53,7 @@ export default function RootLayout() {
       <GestureHandlerRootView style={{ flex: 1 }}>
         <BottomSheetModalProvider>
           <UserProvider>
-            <LocationTrackingProvider>
-              <AppContent />
-            </LocationTrackingProvider>
+            <AppContent />
           </UserProvider>
         </BottomSheetModalProvider>
       </GestureHandlerRootView>

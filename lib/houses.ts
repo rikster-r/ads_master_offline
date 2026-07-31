@@ -56,9 +56,3 @@ export const getShortHouseAddress = (house: House | string) => {
   const cityPattern = new RegExp(`^г\\s*${house.city},\\s*`, 'i');
   return house.full_address.replace(cityPattern, '');
 };
-
-export const getFullHouseAddress = (request: Request) => {
-  if (!request.house) return 'Адрес не указан';
-
-  return `${getShortHouseAddress(request.house)}${request.apartment ? `, кв. ${request.apartment}` : ''}`;
-};

@@ -58,19 +58,6 @@ export default function AdminTabsLayout() {
       }}
     >
       <Tabs.Screen
-        name="requests"
-        options={{
-          title: 'Заявки',
-          tabBarIcon: ({ color, size, focused }) => (
-            <Ionicons
-              name={focused ? 'document-text' : 'document-text-outline'}
-              size={size}
-              color={color}
-            />
-          ),
-        }}
-      />
-      <Tabs.Screen
         name="houses"
         options={{
           title: 'Дома',
@@ -90,19 +77,6 @@ export default function AdminTabsLayout() {
           tabBarIcon: ({ color, size, focused }) => (
             <Ionicons
               name={focused ? 'briefcase' : 'briefcase-outline'}
-              size={size}
-              color={color}
-            />
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="calls"
-        options={{
-          title: 'Звонки',
-          tabBarIcon: ({ color, size, focused }) => (
-            <Ionicons
-              name={focused ? 'call' : 'call-outline'}
               size={size}
               color={color}
             />

@@ -1,5 +1,6 @@
 import { GeistText } from '@/components/GeistText';
 import { useUser } from '@/context/currentUser';
+import { isUser } from '@/lib/roles';
 import { Ionicons } from '@expo/vector-icons';
 import React, { useState } from 'react';
 import {
@@ -68,6 +69,11 @@ const Login = () => {
           'Ошибка',
           profileData.message || 'Ошибка получения профиля',
         );
+        return;
+      }
+
+      if (isUser(profileData)) {
+        Alert.alert('Ошибка', 'У вас нет доступа к приложению');
         return;
       }
 

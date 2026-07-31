@@ -9,12 +9,8 @@ export const routes = {
     fs: '/(auth)/login',
     public: '/login',
   },
-  adminInitial: {
-    fs: '/(tabs)/requests',
-    public: '/requests',
-  },
-  userInitial: {
-    fs: '/userRequests',
-    public: '/userRequests',
+  initial: {
+    fs: '/(tabs)/houses',
+    public: '/houses',
   },
 } as const;

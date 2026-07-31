@@ -7,62 +7,6 @@ interface User {
   active: string;
 }
 
-interface File {
-  id: number;
-  name: string;
-  format: string; // MIME type, e.g. "image/png" or "video/mp4"
-  url: string; // private URL, requires Authorization header to fetch
-}
-
-interface Request {
-  id: number;
-
-  // Location details
-  house: House | null;
-  organization: OrganizationDetailed | string | null;
-  entrance: number | null;
-  floor: number | null;
-  apartment: number | null;
-  intercom_code: string | null;
-
-  // People involved
-  customer: string | null;
-  customer_phone: string | null;
-  applicant: string | null;
-  applicant_phone: string | null;
-  users: string[];
-
-  // Timestamps (Format: "DD.MM.YYYY HH:MM")
-  arrival_time: string; // e.g. "05.09.2025 11:58"
-  complete_time: string; // same format
-  created_at: string; // same format
-  exist_time: string; // same format
-
-  // Problem description
-  problem:
-    | string
-    | {
-        id: number;
-        name: string;
-      }
-    | null;
-  problem_customer: string | null;
-  work_done: string | null;
-
-  // Additional information
-  note: string | null;
-  paid: boolean;
-  company_transport_id: number | null;
-
-  // Request status and type
-  status: string;
-  priority: string;
-  category: string | null;
-  is_copy: boolean;
-
-  files: File[];
-}
-
 interface HouseFile {
   id: number;
   name: string;
@@ -227,14 +171,4 @@ interface HouseTariffUpdate {
 interface HouseTariff extends HouseTariffCreate {
   id: number;
   house_id: number;
-}
-
-interface Call {
-  id: number;
-  created_at: string; // "DD.MM.YYYY HH:mm"
-  record: string; // full URL to audio recording
-  phone: string;
-  duration: number; // seconds
-  user_name: string;
-  customer_name: string | null;
 }
