@@ -15,13 +15,14 @@ export function createLookupRepository<T>(
     async getAll() {
       const rows = await db.getAllAsync<Record<string, unknown>>(
         `SELECT * FROM ${config.tableName};`,
+        [],
       );
       return rows.map(config.fromRow);
     },
 
     async replaceAll(items: T[]) {
       await db.withTransactionAsync(async () => {
-        await db.runAsync(`DELETE FROM ${config.tableName};`);
+        await db.runAsync(`DELETE FROM ${config.tableName};`, []);
         const placeholders = config.columns.map(() => '?').join(', ');
         for (const item of items) {
           const row = config.toRow(item);

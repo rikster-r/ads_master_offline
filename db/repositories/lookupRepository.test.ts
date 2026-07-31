@@ -24,12 +24,15 @@ const branchConfig: LookupRowConfig<Branch> = {
 describe('createLookupRepository', () => {
   it('getAll selects everything and maps rows through fromRow', async () => {
     const db = createMockDb();
-    db.getAllAsync.mockResolvedValue([{ id: 1, name: 'Филиал 1' }]);
+    db.getAllAsync.mockResolvedValue([
+      { id: 1, name: 'Филиал 1', unused_column: 'noise' },
+    ]);
     const repo = createLookupRepository<Branch>(db, branchConfig);
 
     const result = await repo.getAll();
 
-    expect(db.getAllAsync).toHaveBeenCalledWith('SELECT * FROM branches;');
+    expect(db.getAllAsync).toHaveBeenCalledWith('SELECT * FROM branches;', []);
+    // fromRow only picks id/name, so the extra column must not leak through.
     expect(result).toEqual([{ id: 1, name: 'Филиал 1' }]);
   });
 
@@ -43,7 +46,7 @@ describe('createLookupRepository', () => {
     ]);
 
     expect(db.withTransactionAsync).toHaveBeenCalledTimes(1);
-    expect(db.runAsync).toHaveBeenNthCalledWith(1, 'DELETE FROM branches;');
+    expect(db.runAsync).toHaveBeenNthCalledWith(1, 'DELETE FROM branches;', []);
     expect(db.runAsync).toHaveBeenNthCalledWith(
       2,
       'INSERT INTO branches (id, name) VALUES (?, ?);',
@@ -63,6 +66,6 @@ describe('createLookupRepository', () => {
     await repo.replaceAll([]);
 
     expect(db.runAsync).toHaveBeenCalledTimes(1);
-    expect(db.runAsync).toHaveBeenCalledWith('DELETE FROM branches;');
+    expect(db.runAsync).toHaveBeenCalledWith('DELETE FROM branches;', []);
   });
 });
