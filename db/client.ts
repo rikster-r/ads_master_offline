@@ -29,13 +29,17 @@ export async function runMigrations(
 async function openAndMigrate(): Promise<SQLiteDatabase> {
   const db = await SQLite.openDatabaseAsync(DB_NAME);
   await db.execAsync('PRAGMA journal_mode = WAL;');
+  await db.execAsync('PRAGMA foreign_keys = ON;');
   await runMigrations(db, MIGRATIONS);
   return db;
 }
 
 export function getDb(): Promise<SQLiteDatabase> {
   if (!dbPromise) {
-    dbPromise = openAndMigrate();
+    dbPromise = openAndMigrate().catch((error) => {
+      dbPromise = null;
+      throw error;
+    });
   }
   return dbPromise;
 }

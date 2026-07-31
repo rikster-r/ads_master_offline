@@ -44,4 +44,19 @@ describe('runMigrations', () => {
     expect(executedSql).toContain('CREATE TABLE b (id INTEGER);');
     expect(getVersion()).toBe(2);
   });
+
+  it('applies out-of-order migrations in ascending version order', async () => {
+    const { db, executedSql, getVersion } = createFakeDb(0);
+
+    await runMigrations(db, [
+      { version: 2, sql: 'CREATE TABLE b (id INTEGER);' },
+      { version: 1, sql: 'CREATE TABLE a (id INTEGER);' },
+    ]);
+
+    const indexA = executedSql.indexOf('CREATE TABLE a (id INTEGER);');
+    const indexB = executedSql.indexOf('CREATE TABLE b (id INTEGER);');
+    expect(indexA).toBeGreaterThanOrEqual(0);
+    expect(indexB).toBeGreaterThan(indexA);
+    expect(getVersion()).toBe(2);
+  });
 });
