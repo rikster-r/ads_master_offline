@@ -1,0 +1,137 @@
+import type { SqlExecutor } from './types';
+import {
+  mapHouseListRow,
+  mapHouseDetailRow,
+  houseDetailToRow,
+  type HouseListRow,
+  type HouseDetailRow,
+  type HouseTariffRow,
+  type ExceptServiceTimeRow,
+  type HouseFileRow,
+} from './houseMappers';
+
+const LIST_SELECT = `
+  SELECT houses.*, organizations.server_id AS organization_server_id
+  FROM houses
+  LEFT JOIN organizations ON organizations.local_id = houses.organization_local_id
+`;
+
+export interface HousesRepository {
+  getAllSummaries(): Promise<House[]>;
+  getDetailByServerId(serverId: number): Promise<HouseDetailed | null>;
+  getSummariesByOrganizationServerId(organizationServerId: number): Promise<House[]>;
+  upsertFromServer(house: HouseDetailed): Promise<void>;
+}
+
+export function createHousesRepository(db: SqlExecutor): HousesRepository {
+  return {
+    async getAllSummaries() {
+      const rows = await db.getAllAsync<HouseListRow>(`${LIST_SELECT};`, []);
+      return rows.map(mapHouseListRow);
+    },
+
+    async getSummariesByOrganizationServerId(organizationServerId: number) {
+      const rows = await db.getAllAsync<HouseListRow>(
+        `${LIST_SELECT} WHERE organizations.server_id = ?;`,
+        [organizationServerId],
+      );
+      return rows.map(mapHouseListRow);
+    },
+
+    async getDetailByServerId(serverId: number) {
+      const row = await db.getFirstAsync<HouseDetailRow>(
+        `${LIST_SELECT} WHERE houses.server_id = ?;`,
+        [serverId],
+      );
+      if (!row) return null;
+
+      const localId = `srv:${serverId}`;
+
+      const tariffRow = (await db.getFirstAsync<HouseTariffRow>(
+        `
+          SELECT house_tariffs.*, organizations.server_id AS organization_server_id
+          FROM house_tariffs
+          LEFT JOIN organizations ON organizations.local_id = house_tariffs.organization_local_id
+          WHERE house_tariffs.house_local_id = ?;
+        `,
+        [localId],
+      )) ?? {
+        server_id: null,
+        branch_id: null,
+        organization_server_id: null,
+        date_maintenance_from: null,
+        date_maintenance_to: null,
+        rate: 0,
+        sum_rate: null,
+      };
+
+      const exceptTimes = await db.getAllAsync<ExceptServiceTimeRow>(
+        'SELECT server_id, day, time_from, time_to FROM except_service_times WHERE house_local_id = ?;',
+        [localId],
+      );
+
+      const files = await db.getAllAsync<HouseFileRow>(
+        'SELECT server_id, name, format, mime_type, size, url FROM house_files WHERE house_local_id = ?;',
+        [localId],
+      );
+
+      return mapHouseDetailRow(row, tariffRow, exceptTimes, files);
+    },
+
+    async upsertFromServer(house: HouseDetailed) {
+      const localId = `srv:${house.id}`;
+
+      const organizationRow = house.organization_id
+        ? await db.getFirstAsync<{ local_id: string }>(
+            'SELECT local_id FROM organizations WHERE server_id = ?;',
+            [house.organization_id],
+          )
+        : null;
+      const organizationLocalId = organizationRow?.local_id ?? null;
+
+      const row = houseDetailToRow(house, organizationLocalId);
+      const houseColumns = Object.keys(row);
+
+      await db.withTransactionAsync(async () => {
+        await db.runAsync(
+          `INSERT OR REPLACE INTO houses (${houseColumns.join(', ')}) VALUES (${houseColumns.map(() => '?').join(', ')});`,
+          houseColumns.map((c) => row[c]),
+        );
+
+        await db.runAsync(
+          'INSERT OR REPLACE INTO house_tariffs (house_local_id, server_id, branch_id, organization_local_id, date_maintenance_from, date_maintenance_to, rate, sum_rate) VALUES (?, ?, ?, ?, ?, ?, ?, ?);',
+          [
+            localId,
+            house.house_tariff?.id ?? null,
+            // house.house_tariff.branch_id — string по API-контракту (global.d.ts),
+            // а колонка branch_id в house_tariffs — INTEGER, поэтому парсим.
+            house.house_tariff?.branch_id ? parseInt(house.house_tariff.branch_id, 10) : null,
+            organizationLocalId,
+            house.house_tariff?.date_maintenance_from ?? null,
+            house.house_tariff?.date_maintenance_to ?? null,
+            house.house_tariff?.rate ? 1 : 0,
+            house.house_tariff?.sum_rate ?? null,
+          ],
+        );
+
+        await db.runAsync(
+          'DELETE FROM except_service_times WHERE house_local_id = ?;',
+          [localId],
+        );
+        for (const time of house.execpt_service_times ?? []) {
+          await db.runAsync(
+            'INSERT INTO except_service_times (house_local_id, server_id, day, time_from, time_to) VALUES (?, ?, ?, ?, ?);',
+            [localId, time.id ?? null, time.day, time.time_from, time.time_to],
+          );
+        }
+
+        for (const file of house.files ?? []) {
+          await db.runAsync(
+            'INSERT OR REPLACE INTO house_files (server_id, house_local_id, name, format, mime_type, size, url, local_path) VALUES (?, ?, ?, ?, ?, ?, ?, NULL);',
+            [file.id, localId, file.name, file.format, file.mime_type, file.size, file.file],
+          );
+        }
+      });
+    },
+  };
+}

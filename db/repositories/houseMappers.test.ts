@@ -1,0 +1,226 @@
+// db/repositories/houseMappers.test.ts
+import {
+  mapHouseListRow,
+  mapHouseDetailRow,
+  houseDetailToRow,
+  type HouseListRow,
+  type HouseDetailRow,
+} from './houseMappers';
+
+const baseListRow: HouseListRow = {
+  local_id: 'srv:100',
+  server_id: 100,
+  city: 'Москва',
+  street: 'ул. Ленина',
+  number: '5',
+  full_address: 'г. Москва, ул. Ленина, д. 5',
+  region: null,
+  area: null,
+  complex: null,
+  frame: null,
+  building: null,
+  count_entrance: 3,
+  count_floor: 9,
+  count_apartment: 120,
+  square: '799.30',
+  intercom_code: null,
+  key_location: null,
+  maintenance_from: '08:00',
+  maintenance_to: '17:00',
+  lat: '55.75',
+  long: '37.61',
+  organization_server_id: 7,
+  address_type_id: 2,
+  commercial: 0,
+  note: null,
+  created_at: '2026-01-01T00:00:00Z',
+  server_updated_at: '2026-01-02T00:00:00Z',
+  deleted_at: null,
+};
+
+describe('mapHouseListRow', () => {
+  it('maps a flat SQLite row to a House, resolving organization_id from the join', () => {
+    const house = mapHouseListRow(baseListRow);
+
+    expect(house).toEqual<House>({
+      id: 100,
+      city: 'Москва',
+      street: 'ул. Ленина',
+      number: '5',
+      full_address: 'г. Москва, ул. Ленина, д. 5',
+      region: null,
+      area: null,
+      complex: null,
+      frame: null,
+      building: null,
+      count_entrance: 3,
+      count_floor: 9,
+      count_apartment: 120,
+      square: '799.30',
+      intercom_code: null,
+      key_location: null,
+      maintenance_from: '08:00',
+      maintenance_to: '17:00',
+      lat: '55.75',
+      long: '37.61',
+      organization_id: 7,
+      address_type_id: 2,
+      commercial: false,
+      note: null,
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-02T00:00:00Z',
+      deleted_at: null,
+      files: [],
+    });
+  });
+
+  it('maps commercial=1 to true', () => {
+    const house = mapHouseListRow({ ...baseListRow, commercial: 1 });
+    expect(house.commercial).toBe(true);
+  });
+
+  it('maps a null organization join to organization_id: null', () => {
+    const house = mapHouseListRow({ ...baseListRow, organization_server_id: null });
+    expect(house.organization_id).toBeNull();
+  });
+});
+
+describe('mapHouseDetailRow', () => {
+  const detailRow: HouseDetailRow = {
+    ...baseListRow,
+    exist_time: '01.01.2026 08:00',
+    arrival_time: '01.01.2026 09:00',
+    barrier: 1,
+    basement: 0,
+    technical_floor: 1,
+    vru: 'подвал',
+    dhw: null,
+    cws: null,
+    heating_unit: null,
+    pump: null,
+  };
+
+  const tariffRow = {
+    server_id: 55,
+    branch_id: 3,
+    organization_server_id: 7,
+    date_maintenance_from: '2026-01-01',
+    date_maintenance_to: '2026-12-31',
+    rate: 1,
+    sum_rate: '150.00',
+  };
+
+  it('maps detail row + tariff + except times + files into a HouseDetailed', () => {
+    const houseDetailed = mapHouseDetailRow(detailRow, tariffRow, [
+      { server_id: 1, day: 1, time_from: '12:00', time_to: '13:00' },
+    ], [
+      {
+        server_id: 900,
+        name: 'фасад.jpg',
+        format: 'jpg',
+        mime_type: 'image/jpeg',
+        size: 2048,
+        url: 'https://ads.demolongcat.ru/files/900',
+      },
+    ]);
+
+    expect(houseDetailed.id).toBe(100);
+    expect(houseDetailed.barrier).toBe(true);
+    expect(houseDetailed.basement).toBe(false);
+    expect(houseDetailed.house_tariff).toEqual({
+      id: 55,
+      house_id: 100,
+      branch_id: '3',
+      organization_id: '7',
+      date_maintenance_from: '2026-01-01',
+      date_maintenance_to: '2026-12-31',
+      rate: true,
+      sum_rate: '150.00',
+    });
+    expect(houseDetailed.execpt_service_times).toEqual([
+      { id: 1, day: 1, time_from: '12:00', time_to: '13:00' },
+    ]);
+    expect(houseDetailed.files).toEqual([
+      {
+        id: 900,
+        name: 'фасад.jpg',
+        format: 'jpg',
+        mime_type: 'image/jpeg',
+        size: 2048,
+        file: 'https://ads.demolongcat.ru/files/900',
+      },
+    ]);
+  });
+});
+
+describe('houseDetailToRow', () => {
+  it('converts a HouseDetailed from the API into row values keyed by organization local_id', () => {
+    const apiHouse: HouseDetailed = {
+      id: 100,
+      city: 'Москва',
+      street: 'ул. Ленина',
+      number: '5',
+      full_address: 'г. Москва, ул. Ленина, д. 5',
+      region: null,
+      area: null,
+      complex: null,
+      frame: null,
+      building: null,
+      count_entrance: 3,
+      count_floor: 9,
+      count_apartment: 120,
+      square: '799.30',
+      intercom_code: null,
+      key_location: null,
+      maintenance_from: '08:00',
+      maintenance_to: '17:00',
+      lat: '55.75',
+      long: '37.61',
+      organization_id: 7,
+      address_type_id: 2,
+      commercial: false,
+      note: null,
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-02T00:00:00Z',
+      deleted_at: null,
+      files: [],
+      exist_time: '01.01.2026 08:00',
+      arrival_time: '01.01.2026 09:00',
+      execpt_service_times: [],
+      house_tariff: {
+        id: 55,
+        house_id: 100,
+        branch_id: '3',
+        organization_id: '7',
+        date_maintenance_from: '2026-01-01',
+        date_maintenance_to: '2026-12-31',
+        rate: true,
+        sum_rate: '150.00',
+      },
+      barrier: true,
+      basement: false,
+      technical_floor: true,
+      vru: 'подвал',
+      dhw: null,
+      cws: null,
+      heating_unit: null,
+      pump: null,
+    };
+
+    const row = houseDetailToRow(apiHouse, 'srv:7');
+
+    expect(row.local_id).toBe('srv:100');
+    expect(row.server_id).toBe(100);
+    expect(row.organization_local_id).toBe('srv:7');
+    expect(row.commercial).toBe(0);
+    expect(row.barrier).toBe(1);
+    expect(row.basement).toBe(0);
+    expect(row.server_updated_at).toBe('2026-01-02T00:00:00Z');
+  });
+
+  it('writes organization_local_id as null when no local organization is passed', () => {
+    const apiHouse = { organization_id: 7 } as HouseDetailed;
+    const row = houseDetailToRow(apiHouse, null);
+    expect(row.organization_local_id).toBeNull();
+  });
+});
