@@ -125,6 +125,10 @@ export function createHousesRepository(db: SqlExecutor): HousesRepository {
           );
         }
 
+        await db.runAsync(
+          'DELETE FROM house_files WHERE house_local_id = ?;',
+          [localId],
+        );
         for (const file of house.files ?? []) {
           await db.runAsync(
             'INSERT OR REPLACE INTO house_files (server_id, house_local_id, name, format, mime_type, size, url, local_path) VALUES (?, ?, ?, ?, ?, ?, ?, NULL);',

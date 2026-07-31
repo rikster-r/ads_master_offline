@@ -157,12 +157,63 @@ describe('createHousesRepository', () => {
       expect.arrayContaining([100, 'srv:7']),
     );
     expect(db.runAsync).toHaveBeenCalledWith(
+      expect.stringContaining('INSERT OR REPLACE INTO house_tariffs'),
+      // branch_id: '3' (string, per API contract) must become 3 (number);
+      // rate: true must become 1.
+      ['srv:100', 55, 3, 'srv:7', '2026-01-01', '2026-12-31', 1, '150.00'],
+    );
+    expect(db.runAsync).toHaveBeenCalledWith(
       expect.stringContaining('DELETE FROM except_service_times WHERE house_local_id = ?'),
+      ['srv:100'],
+    );
+    expect(db.runAsync).toHaveBeenCalledWith(
+      expect.stringContaining('DELETE FROM house_files WHERE house_local_id = ?'),
       ['srv:100'],
     );
     expect(db.runAsync).toHaveBeenCalledWith(
       expect.stringContaining('INSERT OR REPLACE INTO house_files'),
       expect.arrayContaining([900, 'srv:100']),
     );
+
+    // The house_files cleanup must run before the reinsert, otherwise a file
+    // removed on the server would leave an orphaned local row (or get wiped
+    // right after being reinserted, if the order were reversed).
+    const deleteIndex = db.runAsync.mock.calls.findIndex(([sql]) =>
+      sql.includes('DELETE FROM house_files WHERE house_local_id = ?'),
+    );
+    const insertIndex = db.runAsync.mock.calls.findIndex(([sql]) =>
+      sql.includes('INSERT OR REPLACE INTO house_files'),
+    );
+    expect(deleteIndex).toBeGreaterThanOrEqual(0);
+    expect(insertIndex).toBeGreaterThan(deleteIndex);
+  });
+
+  it('upsertFromServer resolves organization_local_id to null and does not throw when the organization is not found locally', async () => {
+    const db = createMockDb();
+    // Default mock already resolves getFirstAsync to null (org not synced
+    // locally yet); asserted explicitly here since it's the point of the test.
+    db.getFirstAsync.mockResolvedValue(null);
+    const repo = createHousesRepository(db);
+
+    const apiHouse = {
+      id: 100,
+      organization_id: 7,
+      execpt_service_times: [],
+      files: [],
+    } as unknown as HouseDetailed;
+
+    await expect(repo.upsertFromServer(apiHouse)).resolves.toBeUndefined();
+
+    const housesCall = db.runAsync.mock.calls.find(([sql]) =>
+      sql.includes('INSERT OR REPLACE INTO houses'),
+    );
+    expect(housesCall).toBeDefined();
+    const [housesSql, housesParams] = housesCall as [string, any[]];
+    const columnsMatch = housesSql.match(/INSERT OR REPLACE INTO houses \(([^)]+)\)/);
+    expect(columnsMatch).not.toBeNull();
+    const columns = columnsMatch![1].split(',').map((c) => c.trim());
+    const organizationLocalIdIndex = columns.indexOf('organization_local_id');
+    expect(organizationLocalIdIndex).toBeGreaterThanOrEqual(0);
+    expect(housesParams[organizationLocalIdIndex]).toBeNull();
   });
 });
