@@ -64,16 +64,25 @@ export function createOrganizationsRepository(db: SqlExecutor): OrganizationsRep
         'SELECT local_id FROM organizations WHERE server_id = ?;',
         [organizationServerId],
       );
+
       // В отличие от housesRepository.upsertFromServer (где отсутствие организации
       // даёт organization_local_id = NULL, потому что houses.organization_local_id
-      // допускает NULL), employees.organization_local_id объявлена NOT NULL в схеме
-      // (Chunk 1) — писать NULL сюда нельзя. Поэтому при отсутствии организации
-      // используем то же детерминированное соглашение `srv:${id}`, что и
-      // upsertOrganizationFromServer применит для неё же, когда она наконец придёт
-      // при первичной загрузке (порядок: организации всегда тянутся раньше
-      // сотрудников, см. Chunk 4) — так employees.organization_local_id заранее
-      // указывает на строку, которая появится, а не на несуществующий id.
-      const organizationLocalId = orgRow?.local_id ?? `srv:${organizationServerId}`;
+      // допускает NULL), employees.organization_local_id объявлена NOT NULL со
+      // ссылкой REFERENCES organizations(local_id), а db/client.ts включает
+      // PRAGMA foreign_keys = ON — SQLite проверяет внешний ключ прямо при INSERT.
+      // Ранее здесь стоял детерминированный fallback `srv:${id}` в расчёте на то,
+      // что организация «появится позже» — но это ломается сразу: INSERT с
+      // несуществующим local_id падает с SQLITE_CONSTRAINT_FOREIGNKEY, а не
+      // «резолвится потом», как предполагал старый комментарий. Валидного
+      // fallback-значения для NOT NULL FK не существует, поэтому при отсутствии
+      // организации локально этот вызов просто ничего не делает для неё: ни
+      // DELETE, ни INSERT. Сотрудники этой организации будут записаны при
+      // следующем вызове replaceEmployeesForOrganization после того, как
+      // организация синхронизируется (по порядку синка организации всегда идут
+      // раньше сотрудников, см. Chunk 4) — до этого момента эта ветка почти не
+      // должна срабатывать на практике, это защитный случай.
+      if (!orgRow) return;
+      const organizationLocalId = orgRow.local_id;
 
       await db.withTransactionAsync(async () => {
         await db.runAsync('DELETE FROM employees WHERE organization_local_id = ?;', [

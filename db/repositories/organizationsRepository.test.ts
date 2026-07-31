@@ -91,22 +91,24 @@ describe('createOrganizationsRepository', () => {
     );
   });
 
-  it('replaceEmployeesForOrganization falls back to the deterministic srv:id when the organization is not found locally yet', async () => {
+  it('replaceEmployeesForOrganization is a no-op when the organization is not found locally yet', async () => {
     const db = createMockDb();
     db.getFirstAsync.mockResolvedValue(null);
     const repo = createOrganizationsRepository(db);
 
-    await repo.replaceEmployeesForOrganization(7, [
-      { id: 1, organization_id: 7, full_name: 'А', position: 'Электрик', phone: '111', note: null },
-    ]);
+    await expect(
+      repo.replaceEmployeesForOrganization(7, [
+        { id: 1, organization_id: 7, full_name: 'А', position: 'Электрик', phone: '111', note: null },
+      ]),
+    ).resolves.toBeUndefined();
 
-    expect(db.runAsync).toHaveBeenCalledWith(
-      'DELETE FROM employees WHERE organization_local_id = ?;',
-      ['srv:7'],
-    );
-    expect(db.runAsync).toHaveBeenCalledWith(
-      expect.stringContaining('INSERT OR REPLACE INTO employees'),
-      expect.arrayContaining([1, 'srv:7']),
-    );
+    // employees.organization_local_id is NOT NULL with a foreign key to
+    // organizations(local_id), and PRAGMA foreign_keys = ON enforces this at
+    // INSERT time — so writing anything here without a real parent row would
+    // throw SQLITE_CONSTRAINT_FOREIGNKEY. There is no valid fallback value
+    // (unlike houses, where organization_local_id is nullable), so the only
+    // safe behavior is to skip entirely: no DELETE, no INSERT, no transaction.
+    expect(db.withTransactionAsync).not.toHaveBeenCalled();
+    expect(db.runAsync).not.toHaveBeenCalled();
   });
 });

@@ -50,6 +50,11 @@ describe('mapOrganizationRow / organizationToRow', () => {
     expect(rebuilt.local_id).toBe('srv:7');
     expect(rebuilt.server_id).toBe(7);
   });
+
+  it('falls back to an empty array when phones_json is malformed', () => {
+    const org = mapOrganizationRow({ ...row, phones_json: 'not valid json' });
+    expect(org.phones).toEqual([]);
+  });
 });
 
 describe('mapEmployeeRow / employeeToRow', () => {

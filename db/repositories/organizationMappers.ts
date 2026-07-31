@@ -24,13 +24,22 @@ export interface EmployeeRow {
   note: string | null;
 }
 
+function parsePhones(phonesJson: string): string[] {
+  try {
+    const parsed = JSON.parse(phonesJson);
+    return Array.isArray(parsed) ? (parsed as string[]) : [];
+  } catch {
+    return [];
+  }
+}
+
 export function mapOrganizationRow(row: OrganizationRow): OrganizationDetailed {
   return {
     id: row.server_id,
     name: row.name,
     full_name: row.full_name,
     address: row.address,
-    phones: JSON.parse(row.phones_json) as string[],
+    phones: parsePhones(row.phones_json),
     schedule_id: row.schedule_id as number,
     time_from: row.time_from as string,
     time_end: row.time_end as string,
