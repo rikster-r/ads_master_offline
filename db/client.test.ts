@@ -108,8 +108,16 @@ describe('clearAllLocalData', () => {
       return match ? match[1] : sql;
     });
 
-    // All 11 tables from db/migrations/001_initial.ts must be cleared.
-    expect(deletedTables.sort()).toEqual(
+    // Snapshot the real execution order BEFORE any sorting. Array.prototype.sort()
+    // mutates in place and returns the same reference — reusing `deletedTables`
+    // after sorting it for the membership check below would silently make the
+    // indexOf-based ordering assertions check alphabetical order instead of
+    // real execution order, defeating the entire point of this test.
+    const executionOrder = [...deletedTables];
+
+    // All 11 tables from db/migrations/001_initial.ts must be cleared. Order
+    // doesn't matter for this membership check, so sorting a copy is fine here.
+    expect([...deletedTables].sort()).toEqual(
       [
         'address_types',
         'branches',
@@ -129,8 +137,9 @@ describe('clearAllLocalData', () => {
     // foreign key, and employees/houses/house_tariffs reference
     // organizations — with PRAGMA foreign_keys = ON, each DELETE is checked
     // immediately, so children must be cleared before the parents they
-    // point at.
-    const indexOf = (table: string) => deletedTables.indexOf(table);
+    // point at. Must use the unsorted executionOrder snapshot, not
+    // deletedTables (which gets sorted above).
+    const indexOf = (table: string) => executionOrder.indexOf(table);
     expect(indexOf('house_files')).toBeLessThan(indexOf('houses'));
     expect(indexOf('except_service_times')).toBeLessThan(indexOf('houses'));
     expect(indexOf('house_tariffs')).toBeLessThan(indexOf('houses'));
