@@ -17,12 +17,19 @@ export function useInitialDownloadStatus(enabled: boolean) {
     setIsChecking(true);
 
     (async () => {
-      const db = await getDb();
-      const repo = createSyncMetaRepository(db);
-      const complete = await isInitialDownloadComplete(repo);
-      if (!cancelled) {
-        setIsComplete(complete);
-        setIsChecking(false);
+      try {
+        const db = await getDb();
+        const repo = createSyncMetaRepository(db);
+        const complete = await isInitialDownloadComplete(repo);
+        if (!cancelled) {
+          setIsComplete(complete);
+          setIsChecking(false);
+        }
+      } catch {
+        if (!cancelled) {
+          setIsComplete(false);
+          setIsChecking(false);
+        }
       }
     })();
 

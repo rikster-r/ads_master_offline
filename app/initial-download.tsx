@@ -23,9 +23,11 @@ export default function InitialDownloadScreen() {
   const [progress, setProgress] = useState<DownloadProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
   const runIdRef = useRef(0);
+  const isRunningRef = useRef(false);
 
   const start = useCallback(async () => {
-    if (!token) return;
+    if (!token || isRunningRef.current) return;
+    isRunningRef.current = true;
     const runId = ++runIdRef.current;
     setError(null);
     setProgress(null);
@@ -46,11 +48,16 @@ export default function InitialDownloadScreen() {
             : 'Не удалось загрузить данные. Проверьте подключение к интернету.',
         );
       }
+    } finally {
+      isRunningRef.current = false;
     }
   }, [token, router]);
 
   useEffect(() => {
     start();
+    return () => {
+      runIdRef.current++;
+    };
   }, [start]);
 
   return (
