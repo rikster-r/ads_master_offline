@@ -18,8 +18,12 @@ import HouseTechnicalStep from '@/components/houses/createHouseSteps/HouseTechni
 import { useDeduplicatedSchedules } from '@/hooks/useDeduplicatedSchedules';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { mutate } from 'swr';
 import { formatErrors } from '@/lib/errors';
+import {
+  createLiveRefreshDeps,
+  refreshHouseFromServer,
+  refreshAllHousesFromServer,
+} from '@/sync/refreshEntity';
 
 interface HouseInfo {
   city: string;
@@ -397,11 +401,12 @@ const CreateHouseScreen = () => {
         },
       );
 
+      const data = await response.json();
+
       if (!response.ok) {
         if (response.status === 422) {
-          const errorData = await response.json();
-          if (errorData.errors) {
-            const formattedErrors: FormErrors = formatErrors(errorData.errors);
+          if (data.errors) {
+            const formattedErrors: FormErrors = formatErrors(data.errors);
 
             setErrors(formattedErrors);
 
@@ -425,14 +430,24 @@ const CreateHouseScreen = () => {
         throw new Error('Failed to create house');
       }
 
+      const createdId: number | undefined = data?.id ?? data?.data?.id;
+      try {
+        const refreshDeps = await createLiveRefreshDeps(token as string);
+        if (createdId) {
+          await refreshHouseFromServer(refreshDeps, createdId);
+        } else {
+          await refreshAllHousesFromServer(refreshDeps);
+        }
+      } catch (refreshError) {
+        console.error('Failed to refresh local cache:', refreshError);
+      }
+
       Alert.alert('Успешно', 'Дом создан успешно', [
         {
           text: 'OK',
           onPress: () => router.back(),
         },
       ]);
-
-      mutate(`${process.env.EXPO_PUBLIC_API_URL}/houses`);
     } catch (err: any) {
       if (err.message !== 'Validation error') {
         Alert.alert('Ошибка', 'Произошла ошибка при создании дома');

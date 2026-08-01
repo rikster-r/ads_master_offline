@@ -24,6 +24,11 @@ import { Ionicons } from '@expo/vector-icons';
 import { useDeduplicatedSchedules } from '@/hooks/useDeduplicatedSchedules';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { formatErrors } from '@/lib/errors';
+import {
+  createLiveRefreshDeps,
+  refreshHouseFromServer,
+  refreshOrganizationFromServer,
+} from '@/sync/refreshEntity';
 
 interface HouseOrganizationFormData {
   address: string;
@@ -173,6 +178,16 @@ const EditHouseOrganization = ({ setHasUnsavedChanges }: Props) => {
           throw new Error(data.message || 'Ошибка при сохранении');
         }
         return;
+      }
+
+      try {
+        const refreshDeps = await createLiveRefreshDeps(token as string);
+        await refreshHouseFromServer(refreshDeps, parseInt(id));
+        if (organization?.id) {
+          await refreshOrganizationFromServer(refreshDeps, organization.id);
+        }
+      } catch (refreshError) {
+        console.error('Failed to refresh local cache:', refreshError);
       }
 
       Alert.alert('Успешно', 'Данные организации обновлены', [

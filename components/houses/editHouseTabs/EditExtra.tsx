@@ -21,6 +21,7 @@ import {
 } from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { createLiveRefreshDeps, refreshHouseFromServer } from '@/sync/refreshEntity';
 
 interface HouseOther {
   barrier: boolean;
@@ -157,6 +158,13 @@ const HouseEditExtrasScreen = ({ setHasUnsavedChanges }: Props) => {
           throw new Error(data.message || 'Ошибка при сохранении');
         }
         return;
+      }
+
+      try {
+        const refreshDeps = await createLiveRefreshDeps(token as string);
+        await refreshHouseFromServer(refreshDeps, parseInt(id));
+      } catch (refreshError) {
+        console.error('Failed to refresh local cache:', refreshError);
       }
 
       Alert.alert('Успешно', 'Дополнительная информация обновлена', [

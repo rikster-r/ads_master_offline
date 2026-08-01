@@ -18,6 +18,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { formatDateForAPI, splitDatetime } from '@/utils/dates';
 import { formatErrors } from '@/lib/errors';
+import { createLiveRefreshDeps, refreshHouseFromServer } from '@/sync/refreshEntity';
 
 interface HouseInfo {
   city: string;
@@ -269,6 +270,13 @@ const EditHouseInfo = ({ setHasUnsavedChanges }: Props) => {
           throw new Error(data.message || 'Ошибка при сохранении');
         }
         return;
+      }
+
+      try {
+        const refreshDeps = await createLiveRefreshDeps(token as string);
+        await refreshHouseFromServer(refreshDeps, parseInt(id));
+      } catch (refreshError) {
+        console.error('Failed to refresh local cache:', refreshError);
       }
 
       Alert.alert('Успешно', 'Информация о доме обновлена', [

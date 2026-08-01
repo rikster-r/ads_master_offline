@@ -14,6 +14,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { removeHouseLocally } from '@/sync/refreshEntity';
 
 export const EditOrgHouses = () => {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -58,6 +59,11 @@ export const EditOrgHouses = () => {
               },
             );
             if (!response.ok) throw new Error('Failed to delete house');
+            try {
+              await removeHouseLocally(houseId);
+            } catch (refreshError) {
+              console.error('Failed to refresh local cache:', refreshError);
+            }
             await mutateHouses();
           } catch (err) {
             Alert.alert('Ошибка', 'Не удалось удалить дом. Попробуйте снова.');

@@ -17,6 +17,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { removeEmployeeLocally } from '@/sync/refreshEntity';
 
 export const EditOrgEmployees = () => {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -70,6 +71,11 @@ export const EditOrgEmployees = () => {
                 },
               );
               if (!res.ok) throw new Error('Delete failed');
+              try {
+                await removeEmployeeLocally(employeeId);
+              } catch (refreshError) {
+                console.error('Failed to refresh local cache:', refreshError);
+              }
               await mutateEmployees();
             } catch (e) {
               Alert.alert(

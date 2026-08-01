@@ -17,6 +17,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { createLiveRefreshDeps, refreshHouseFromServer } from '@/sync/refreshEntity';
 
 const EditHouseFiles = () => {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -200,6 +201,12 @@ const EditHouseFiles = () => {
       Alert.alert('Успешно', 'Файлы загружены');
       bottomSheetRef.current?.dismiss();
       setNewFiles([]);
+      try {
+        const refreshDeps = await createLiveRefreshDeps(token as string);
+        await refreshHouseFromServer(refreshDeps, parseInt(id));
+      } catch (refreshError) {
+        console.error('Failed to refresh local cache:', refreshError);
+      }
       mutate();
     } catch (error) {
       console.error('Error uploading files:', error);
@@ -229,6 +236,12 @@ const EditHouseFiles = () => {
               throw new Error('Ошибка при удалении файла');
             }
 
+            try {
+              const refreshDeps = await createLiveRefreshDeps(token as string);
+              await refreshHouseFromServer(refreshDeps, parseInt(id));
+            } catch (refreshError) {
+              console.error('Failed to refresh local cache:', refreshError);
+            }
             mutate();
           } catch (error) {
             console.error('Error deleting file:', error);

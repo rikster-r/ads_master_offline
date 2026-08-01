@@ -18,6 +18,10 @@ import useSWRNative from '@nandorojo/swr-react-native';
 import { fetcherWithToken } from '@/lib/fetcher';
 import { useDeduplicatedSchedules } from '@/hooks/useDeduplicatedSchedules';
 import { formatErrors } from '@/lib/errors';
+import {
+  createLiveRefreshDeps,
+  refreshAllOrganizationsFromServer,
+} from '@/sync/refreshEntity';
 
 interface FormErrors {
   [key: string]: any;
@@ -181,6 +185,14 @@ const CreateOrganizationScreen = () => {
         }
         throw new Error('Не удалось создать организацию');
       }
+
+      try {
+        const refreshDeps = await createLiveRefreshDeps(token as string);
+        await refreshAllOrganizationsFromServer(refreshDeps);
+      } catch (refreshError) {
+        console.error('Failed to refresh local cache:', refreshError);
+      }
+
       resetForm();
       router.back();
     } catch (err: any) {

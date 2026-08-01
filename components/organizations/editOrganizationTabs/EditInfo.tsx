@@ -13,6 +13,10 @@ import { useOrganizationDetails } from '@/hooks/useOrganizationDetails';
 import { formatErrors } from '@/lib/errors';
 import { fetcherWithToken } from '@/lib/fetcher';
 import { formatDateForAPI, formatDateFromAPI } from '@/utils/dates';
+import {
+  createLiveRefreshDeps,
+  refreshOrganizationFromServer,
+} from '@/sync/refreshEntity';
 import { Ionicons } from '@expo/vector-icons';
 import useSWRNative from '@nandorojo/swr-react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -203,6 +207,13 @@ const OrganizationEditScreen = ({ setHasUnsavedChanges }: Props) => {
           throw new Error(data || 'Ошибка при сохранении');
         }
         return;
+      }
+
+      try {
+        const refreshDeps = await createLiveRefreshDeps(token as string);
+        await refreshOrganizationFromServer(refreshDeps, parseInt(id));
+      } catch (refreshError) {
+        console.error('Failed to refresh local cache:', refreshError);
       }
 
       Alert.alert('Успешно', 'Информация об организации обновлена', [

@@ -6,6 +6,10 @@ import { useUser } from '@/context/currentUser';
 import BottomSheetForm from '../BottomSheetForm';
 import { formatErrors } from '@/lib/errors';
 import { useLocalSearchParams } from 'expo-router';
+import {
+  createLiveRefreshDeps,
+  refreshOrganizationFromServer,
+} from '@/sync/refreshEntity';
 
 interface FormErrors {
   [key: string]: string[];
@@ -106,6 +110,13 @@ const AddEmployeeBottomSheet = ({ bottomSheetRef, onClose, mutate }: Props) => {
         }
 
         throw new Error('Failed to create employee.');
+      }
+
+      try {
+        const refreshDeps = await createLiveRefreshDeps(token as string);
+        await refreshOrganizationFromServer(refreshDeps, parseInt(id));
+      } catch (refreshError) {
+        console.error('Failed to refresh local cache:', refreshError);
       }
 
       await mutate();
