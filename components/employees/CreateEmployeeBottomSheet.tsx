@@ -3,7 +3,6 @@ import { View, StyleSheet, Alert } from 'react-native';
 import { BottomSheetModal } from '@gorhom/bottom-sheet';
 import { LabeledInput, FormSection } from '../formComponents';
 import { useUser } from '@/context/currentUser';
-import { KeyedMutator } from 'swr';
 import BottomSheetForm from '../BottomSheetForm';
 import { formatErrors } from '@/lib/errors';
 import { useLocalSearchParams } from 'expo-router';
@@ -21,7 +20,7 @@ interface EmployeeFormData {
 
 interface Props {
   bottomSheetRef: React.RefObject<BottomSheetModal>;
-  mutate: KeyedMutator<Employee[]>;
+  mutate: () => Promise<void>;
   onClose: () => void;
 }
 

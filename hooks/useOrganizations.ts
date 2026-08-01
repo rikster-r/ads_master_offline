@@ -1,25 +1,22 @@
-import { useUser } from '@/context/currentUser';
-import { fetcherWithToken } from '@/lib/fetcher';
-import useSWRNative from '@nandorojo/swr-react-native';
 import { useMemo } from 'react';
+import { getDb } from '@/db/client';
+import { createOrganizationsRepository } from '@/db/repositories/organizationsRepository';
+import { useLocalQuery } from './useLocalQuery';
 
 export function useOrganizations() {
-  const { user, token } = useUser();
-
   const {
     data: organizations,
     error,
     isLoading,
     mutate,
-  } = useSWRNative<Organization[]>(
-    user && token
-      ? [`${process.env.EXPO_PUBLIC_API_URL}/organizations`, token]
-      : null,
-    ([url, token]) => fetcherWithToken(url, token),
-  );
+  } = useLocalQuery(async () => {
+    const db = await getDb();
+    const repo = createOrganizationsRepository(db);
+    return repo.getAllSummaries();
+  }, []);
 
   const sortedOrganizations = useMemo(
-    () => organizations?.sort((a, b) => a.name.localeCompare(b.name)),
+    () => organizations?.slice().sort((a, b) => a.name.localeCompare(b.name)),
     [organizations],
   );
 

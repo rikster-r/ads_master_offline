@@ -63,7 +63,8 @@ const OrganizationsPage = () => {
         <PageHeader title="Организации" />
         <View style={styles.errorContainer}>
           <Text style={styles.errorText}>
-            {error?.message || 'Не удалось загрузить организации'}
+            {(error instanceof Error ? error.message : undefined) ||
+              'Не удалось загрузить организации'}
           </Text>
           <TouchableOpacity onPress={() => mutate()}>
             <Text style={styles.retryText}>Повторить попытку</Text>

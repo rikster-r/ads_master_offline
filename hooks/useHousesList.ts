@@ -1,93 +1,53 @@
-import { useMemo } from 'react';
-import useSWRNative from '@nandorojo/swr-react-native';
-import useSWRInfinite from 'swr/infinite';
-import { useUser } from '@/context/currentUser';
-import { fetcherWithToken } from '@/lib/fetcher';
+import { useMemo, useState } from 'react';
+import { getDb } from '@/db/client';
+import { createHousesRepository } from '@/db/repositories/housesRepository';
+import { sortHouses } from '@/lib/houses';
+import { useLocalQuery } from './useLocalQuery';
 
 const ITEMS_PER_PAGE = 15;
 
-interface PaginatedHouses {
-  data: House[];
-  meta: {
-    current_page: number;
-    last_page: number;
-    per_page: number;
-    total: number;
-    from: number;
-    to: number;
-    path: string;
-  };
-}
-
 export function useHousesList() {
-  const { token } = useUser();
+  const [pageCount, setPageCount] = useState(1);
 
-  const getKey = (
-    pageIndex: number,
-    previousPageData: PaginatedHouses | null,
-  ) => {
-    if (previousPageData && previousPageData.data.length === 0) return null;
+  const {
+    data: allHouses,
+    isLoading,
+    error,
+    mutate,
+  } = useLocalQuery(async () => {
+    const db = await getDb();
+    const repo = createHousesRepository(db);
+    return sortHouses(await repo.getAllSummaries());
+  }, []);
 
-    const page = pageIndex + 1;
+  const total = allHouses?.length ?? 0;
+  const visibleCount = pageCount * ITEMS_PER_PAGE;
 
-    return token
-      ? [`${process.env.EXPO_PUBLIC_API_URL}/houses?page=${page}`, token]
-      : null;
-  };
+  const houses = useMemo(
+    () => (allHouses ?? []).slice(0, visibleCount),
+    [allHouses, visibleCount],
+  );
 
-  const { data, error, size, setSize, isLoading, isValidating, mutate } =
-    useSWRInfinite<PaginatedHouses>(
-      getKey,
-      ([url, token]) => fetcherWithToken(url, token),
-      {
-        revalidateFirstPage: false,
-        revalidateAll: false,
-      },
-    );
-
-  useSWRNative({ mutate });
-
-  const houses = useMemo(() => {
-    return data ? data.flatMap((page) => page.data) : [];
-  }, [data]);
-
-  const total = data && data.length > 0 ? data[0].meta.total : 0;
-
-  const pagination = useMemo(() => {
-    if (!data) {
-      return {
-        currentPage: 0,
-        itemsPerPage: ITEMS_PER_PAGE,
-        hasMore: false,
-      };
-    }
-
-    const lastPage = data[data.length - 1];
-    const hasMore = lastPage
-      ? lastPage.meta.current_page < lastPage.meta.last_page
-      : false;
-
-    return {
-      currentPage: size,
-      itemsPerPage: ITEMS_PER_PAGE,
-      hasMore,
-    };
-  }, [data, size]);
+  const hasMore = visibleCount < total;
 
   const fetchNextPage = () => {
-    if (pagination.hasMore && !isValidating) {
-      setSize(size + 1);
-    }
+    if (hasMore) setPageCount((p) => p + 1);
   };
 
-  const refresh = () => mutate();
+  const refresh = async () => {
+    await mutate();
+  };
 
   return {
     houses,
     total,
-    pagination,
+    pagination: {
+      currentPage: pageCount,
+      itemsPerPage: ITEMS_PER_PAGE,
+      hasMore,
+    },
     isLoading,
-    isLoadingMore: isValidating && pagination.hasMore,
+    isLoadingMore: false,
     error,
     fetchNextPage,
     refresh,

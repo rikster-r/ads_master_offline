@@ -1,23 +1,17 @@
-import { useUser } from '@/context/currentUser';
-import { fetcherWithToken } from '@/lib/fetcher';
-import useSWRNative from '@nandorojo/swr-react-native';
 import { useMemo } from 'react';
+import { getSchedulesRepository } from '@/db/repositories/lookupRepositories';
+import { useLocalQuery } from './useLocalQuery';
 
 export function useDeduplicatedSchedules() {
-  const { user, token } = useUser();
-
   const {
     data: schedulesRaw,
     isLoading: schedulesLoading,
     error: schedulesError,
-  } = useSWRNative<Schedule[]>(
-    user && token
-      ? [`${process.env.EXPO_PUBLIC_API_URL}/schedules`, token]
-      : null,
-    ([url, token]) => fetcherWithToken(url, token)
-  );
+  } = useLocalQuery(async () => {
+    const repo = await getSchedulesRepository();
+    return repo.getAll();
+  }, []);
 
-  // Deduplicate schedules
   const schedules = useMemo(() => {
     if (!schedulesRaw) return [];
     const map = new Map<string, Schedule>();

@@ -1,79 +1,61 @@
-import { useUser } from '@/context/currentUser';
-import { fetcherWithToken } from '@/lib/fetcher';
-import useSWRNative from '@nandorojo/swr-react-native';
+import { getDb } from '@/db/client';
+import { createOrganizationsRepository } from '@/db/repositories/organizationsRepository';
+import { createHousesRepository } from '@/db/repositories/housesRepository';
+import { getBranchesRepository } from '@/db/repositories/lookupRepositories';
+import { useLocalQuery } from './useLocalQuery';
 
 export const useOrganizationDetails = (id: string) => {
-  const { user, token } = useUser();
-  const canFetch = Boolean(user && token && id);
+  const organizationId = id ? parseInt(id, 10) : NaN;
+  const canFetch = Boolean(id) && !Number.isNaN(organizationId);
 
   const {
     data: organization,
     error: organizationError,
     isLoading,
     mutate: mutateOrganization,
-  } = useSWRNative<OrganizationDetailed>(
-    canFetch
-      ? [`${process.env.EXPO_PUBLIC_API_URL}/organizations/${id}`, token]
-      : null,
-    ([url, token]) => fetcherWithToken(url, token),
-  );
+  } = useLocalQuery(async () => {
+    if (!canFetch) return undefined;
+    const db = await getDb();
+    const repo = createOrganizationsRepository(db);
+    return (await repo.getDetailByServerId(organizationId)) ?? undefined;
+  }, [id]);
 
-  // branch (depends on organization)
-  const { data: branch } = useSWRNative<Branch>(
-    organization?.branch_id
-      ? [
-          `${process.env.EXPO_PUBLIC_API_URL}/branches/${organization.branch_id}`,
-          token,
-        ]
-      : null,
-    ([url, token]) => fetcherWithToken(url, token),
-  );
+  const { data: branch } = useLocalQuery(async () => {
+    if (!organization?.branch_id) return undefined;
+    const repo = await getBranchesRepository();
+    const branches = await repo.getAll();
+    return branches.find((b) => b.id === organization.branch_id);
+  }, [organization?.branch_id]);
 
-  // employees
   const {
-    data: employees = [],
+    data: employeesData,
     mutate: mutateEmployees,
     isLoading: isEmployeesLoading,
-  } = useSWRNative<Employee[]>(
-    canFetch
-      ? [
-          `${process.env.EXPO_PUBLIC_API_URL}/organizations/${id}/employees`,
-          token,
-        ]
-      : null,
-    ([url, token]) => fetcherWithToken(url, token),
-  );
+  } = useLocalQuery(async () => {
+    if (!canFetch) return [];
+    const db = await getDb();
+    const repo = createOrganizationsRepository(db);
+    return repo.getEmployeesByOrganizationServerId(organizationId);
+  }, [id]);
 
-  // houses ids
   const {
-    data: housesIds = [],
+    data: housesData,
     mutate: mutateHouses,
-    isLoading: isHousesIdsLoading,
-  } = useSWRNative<number[]>(
-    canFetch
-      ? [`${process.env.EXPO_PUBLIC_API_URL}/organizations/${id}/houses`, token]
-      : null,
-    ([url, token]) => fetcherWithToken(url, token),
-  );
-
-  const houseKeys: [string, string][] = housesIds.map((houseId) => [
-    `${process.env.EXPO_PUBLIC_API_URL}/houses/${houseId}`,
-    token!,
-  ]);
-
-  const { data: houses = [], isLoading: isHousesLoading } = useSWRNative<
-    House[]
-  >(houseKeys.length ? houseKeys : null, (keys: [string, string][]) =>
-    Promise.all(keys.map(([url, token]) => fetcherWithToken(url, token))),
-  );
+    isLoading: isHousesLoading,
+  } = useLocalQuery(async () => {
+    if (!canFetch) return [];
+    const db = await getDb();
+    const repo = createHousesRepository(db);
+    return repo.getSummariesByOrganizationServerId(organizationId);
+  }, [id]);
 
   return {
     organization,
     branch,
-    employees,
-    houses,
+    employees: employeesData ?? [],
+    houses: housesData ?? [],
     isLoading,
-    isHousesLoading: isHousesIdsLoading || isHousesLoading,
+    isHousesLoading,
     isEmployeesLoading,
     error: organizationError,
     mutateOrganization,
