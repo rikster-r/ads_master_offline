@@ -4,11 +4,10 @@ import { Ionicons } from '@expo/vector-icons';
 import { GeistText } from '../GeistText';
 import { useRouter } from 'expo-router';
 import { useUser } from '@/context/currentUser';
-import { KeyedMutator } from 'swr';
 
 type HouseCardProps = {
   item: House;
-  mutateHouses: KeyedMutator<number[]>;
+  mutateHouses: () => Promise<void>;
 };
 
 const HouseCard: React.FC<HouseCardProps> = ({ item, mutateHouses }) => {

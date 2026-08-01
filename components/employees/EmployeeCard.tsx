@@ -3,11 +3,10 @@ import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
 import { View, StyleSheet, TouchableOpacity, Alert } from 'react-native';
 import { useUser } from '@/context/currentUser';
-import { KeyedMutator } from 'swr';
 
 type EmployeeCardProps = {
   item: Employee;
-  mutateEmployees: KeyedMutator<Employee[]>;
+  mutateEmployees: () => Promise<void>;
 };
 
 export const EmployeeCard: React.FC<EmployeeCardProps> = ({
