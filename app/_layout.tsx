@@ -30,7 +30,7 @@ function AppContent() {
   useEffect(() => {
     if (!isAppReady || appError) return;
 
-    if (pathname === target.public) {
+    if (pathname === target.public || pathname === '/initial-download') {
       SplashScreen.hideAsync();
     }
   }, [pathname, isAppReady, user, appError, target]);
@@ -40,6 +40,7 @@ function AppContent() {
       <StatusBar style="auto" />
       <Stack screenOptions={{ headerShown: false }} initialRouteName="index">
         <Stack.Screen name="index" />
+        <Stack.Screen name="initial-download" />
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="(auth)" />
       </Stack>

@@ -1,4 +1,3 @@
-import { routes } from '@/constants/roles';
 import useSWRNative from '@nandorojo/swr-react-native';
 import { useRouter } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
@@ -69,7 +68,7 @@ export const UserProvider = ({ children }: ProviderProps) => {
     setToken(newToken);
     mutateUser(user);
 
-    router.replace(routes.initial.fs);
+    router.replace('/');
   };
 
   const logout = async () => {
