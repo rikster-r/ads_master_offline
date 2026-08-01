@@ -1,0 +1,126 @@
+import { getDb } from '@/db/client';
+import {
+  getBranchesRepository,
+  getSchedulesRepository,
+  getAddressTypesRepository,
+  getResourceOrganizationsRepository,
+} from '@/db/repositories/lookupRepositories';
+import type { LookupRepository } from '@/db/repositories/types';
+import { createHousesRepository, type HousesRepository } from '@/db/repositories/housesRepository';
+import {
+  createOrganizationsRepository,
+  type OrganizationsRepository,
+} from '@/db/repositories/organizationsRepository';
+import {
+  createSyncMetaRepository,
+  type SyncMetaRepository,
+} from '@/db/repositories/syncMetaRepository';
+import { apiGetJson } from './httpClient';
+
+export interface DownloadProgress {
+  stage: 'lookups' | 'organizations' | 'houses';
+  completed: number;
+  total: number;
+}
+
+export interface InitialDownloadDeps {
+  fetchJson: <T>(path: string) => Promise<T>;
+  lookupRepositories: {
+    branches: LookupRepository<Branch>;
+    schedules: LookupRepository<Schedule>;
+    addressTypes: LookupRepository<AddressType>;
+    resourceOrganizations: LookupRepository<ResourceOrganization>;
+  };
+  organizationsRepository: OrganizationsRepository;
+  housesRepository: HousesRepository;
+  syncMetaRepository: SyncMetaRepository;
+}
+
+const INITIAL_DOWNLOAD_COMPLETED_KEY = 'initial_download_completed_at';
+
+interface PaginatedHouses {
+  data: House[];
+  meta: { current_page: number; last_page: number };
+}
+
+async function fetchAllHouseSummaries(
+  fetchJson: InitialDownloadDeps['fetchJson'],
+): Promise<House[]> {
+  const first = await fetchJson<PaginatedHouses>('/houses?per_page=100&page=1');
+  const results = [...first.data];
+  for (let page = 2; page <= first.meta.last_page; page++) {
+    const next = await fetchJson<PaginatedHouses>(`/houses?per_page=100&page=${page}`);
+    results.push(...next.data);
+  }
+  return results;
+}
+
+export async function isInitialDownloadComplete(
+  syncMetaRepository: SyncMetaRepository,
+): Promise<boolean> {
+  const value = await syncMetaRepository.get(INITIAL_DOWNLOAD_COMPLETED_KEY);
+  return value !== null;
+}
+
+export async function runInitialDownload(
+  deps: InitialDownloadDeps,
+  onProgress: (progress: DownloadProgress) => void,
+): Promise<void> {
+  onProgress({ stage: 'lookups', completed: 0, total: 4 });
+  const [branches, schedules, addressTypes, resourceOrganizations] = await Promise.all([
+    deps.fetchJson<Branch[]>('/branches'),
+    deps.fetchJson<Schedule[]>('/schedules'),
+    deps.fetchJson<AddressType[]>('/address-types'),
+    deps.fetchJson<ResourceOrganization[]>('/resource-organizations'),
+  ]);
+  await deps.lookupRepositories.branches.replaceAll(branches);
+  await deps.lookupRepositories.schedules.replaceAll(schedules);
+  await deps.lookupRepositories.addressTypes.replaceAll(addressTypes);
+  await deps.lookupRepositories.resourceOrganizations.replaceAll(resourceOrganizations);
+  onProgress({ stage: 'lookups', completed: 4, total: 4 });
+
+  const organizationSummaries = await deps.fetchJson<Organization[]>('/organizations');
+  onProgress({ stage: 'organizations', completed: 0, total: organizationSummaries.length });
+  for (let i = 0; i < organizationSummaries.length; i++) {
+    const summary = organizationSummaries[i];
+    const detail = await deps.fetchJson<OrganizationDetailed>(`/organizations/${summary.id}`);
+    await deps.organizationsRepository.upsertOrganizationFromServer(detail);
+    const employees = await deps.fetchJson<Employee[]>(
+      `/organizations/${summary.id}/employees`,
+    );
+    await deps.organizationsRepository.replaceEmployeesForOrganization(summary.id, employees);
+    onProgress({
+      stage: 'organizations',
+      completed: i + 1,
+      total: organizationSummaries.length,
+    });
+  }
+
+  const houseSummaries = await fetchAllHouseSummaries(deps.fetchJson);
+  onProgress({ stage: 'houses', completed: 0, total: houseSummaries.length });
+  for (let i = 0; i < houseSummaries.length; i++) {
+    const detail = await deps.fetchJson<HouseDetailed>(`/houses/${houseSummaries[i].id}`);
+    await deps.housesRepository.upsertFromServer(detail);
+    onProgress({ stage: 'houses', completed: i + 1, total: houseSummaries.length });
+  }
+
+  await deps.syncMetaRepository.set(INITIAL_DOWNLOAD_COMPLETED_KEY, new Date().toISOString());
+}
+
+export async function createInitialDownloadDeps(token: string): Promise<InitialDownloadDeps> {
+  const db = await getDb();
+  const apiUrl = process.env.EXPO_PUBLIC_API_URL as string;
+
+  return {
+    fetchJson: (path) => apiGetJson(`${apiUrl}${path}`, token),
+    lookupRepositories: {
+      branches: await getBranchesRepository(),
+      schedules: await getSchedulesRepository(),
+      addressTypes: await getAddressTypesRepository(),
+      resourceOrganizations: await getResourceOrganizationsRepository(),
+    },
+    organizationsRepository: createOrganizationsRepository(db),
+    housesRepository: createHousesRepository(db),
+    syncMetaRepository: createSyncMetaRepository(db),
+  };
+}
