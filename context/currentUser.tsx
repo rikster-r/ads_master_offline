@@ -3,6 +3,7 @@ import { useRouter } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
 import { createContext, useContext, useEffect, useState } from 'react';
 import { KeyedMutator } from 'swr';
+import { clearAllLocalData } from '@/db/client';
 
 interface UserContextType {
   user: User | undefined;
@@ -72,6 +73,15 @@ export const UserProvider = ({ children }: ProviderProps) => {
   };
 
   const logout = async () => {
+    try {
+      await clearAllLocalData();
+    } catch (error) {
+      // A failed local-data wipe must not trap the user in a logged-in
+      // state they're actively trying to leave — the token clear and
+      // navigation below still have to happen regardless.
+      console.error('Failed to clear local data on logout:', error);
+    }
+
     await SecureStore.deleteItemAsync(TOKEN_KEY);
     setToken(null);
     mutateUser(undefined, false);

@@ -67,6 +67,11 @@ export async function removeEmployeeLocally(employeeServerId: number): Promise<v
   await createOrganizationsRepository(db).removeEmployeeByServerId(employeeServerId);
 }
 
+export async function removeOrganizationLocally(serverId: number): Promise<void> {
+  const db = await getDb();
+  await createOrganizationsRepository(db).removeByServerId(serverId);
+}
+
 // Собирает реальные зависимости (SQLite + сеть) для вызова из компонентов.
 export async function createLiveRefreshDeps(
   token: string,

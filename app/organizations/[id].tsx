@@ -18,8 +18,8 @@ import {
   View,
 } from 'react-native';
 import PagerView from 'react-native-pager-view';
-import { mutate as mutateGlobal } from 'swr';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { removeOrganizationLocally } from '@/sync/refreshEntity';
 
 const tabs = [
   { key: 'info', label: 'Инфо' },
@@ -80,9 +80,11 @@ const OrganizationDetailPage = () => {
                 throw new Error('Failed to delete organization');
               }
 
-              await mutateGlobal(
-                `${process.env.EXPO_PUBLIC_API_URL}/organizations`,
-              );
+              try {
+                await removeOrganizationLocally(parseInt(id, 10));
+              } catch (refreshError) {
+                console.error('Failed to refresh local cache:', refreshError);
+              }
               router.back();
             } catch (err) {
               Alert.alert(

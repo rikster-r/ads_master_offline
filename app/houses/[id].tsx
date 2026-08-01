@@ -18,8 +18,8 @@ import {
   View,
 } from 'react-native';
 import PagerView from 'react-native-pager-view';
-import { mutate as mutateGlobal } from 'swr';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { removeHouseLocally } from '@/sync/refreshEntity';
 
 const HouseDetailPage = () => {
   const router = useRouter();
@@ -91,7 +91,11 @@ const HouseDetailPage = () => {
               throw new Error('Failed to delete house');
             }
 
-            await mutateGlobal(`${process.env.EXPO_PUBLIC_API_URL}/houses`);
+            try {
+              await removeHouseLocally(parseInt(id, 10));
+            } catch (refreshError) {
+              console.error('Failed to refresh local cache:', refreshError);
+            }
             router.back();
           } catch (err) {
             Alert.alert('Ошибка', 'Не удалось удалить дом. Попробуйте снова.');

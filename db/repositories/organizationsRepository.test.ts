@@ -122,4 +122,54 @@ describe('createOrganizationsRepository', () => {
       55,
     ]);
   });
+
+  it('removeByServerId deletes employees, nulls out houses/house_tariffs, then deletes the organization, in a transaction', async () => {
+    const db = createMockDb();
+    db.getFirstAsync.mockResolvedValue({ local_id: 'srv:7' });
+    const repo = createOrganizationsRepository(db);
+
+    await repo.removeByServerId(7);
+
+    expect(db.withTransactionAsync).toHaveBeenCalledTimes(1);
+
+    // employees.organization_local_id is NOT NULL, so employees referencing
+    // this organization must be deleted before the organization row itself
+    // (otherwise deleting the organization would leave a dangling FK).
+    // houses.organization_local_id / house_tariffs.organization_local_id are
+    // nullable, so those rows are kept and just detached from the org. All of
+    // this must happen before the final DELETE of the organization row, or
+    // that DELETE would violate the still-referencing houses/house_tariffs
+    // FKs (or, for employees, the NOT NULL FK would already be broken).
+    expect(db.runAsync).toHaveBeenNthCalledWith(
+      1,
+      'DELETE FROM employees WHERE organization_local_id = ?;',
+      ['srv:7'],
+    );
+    expect(db.runAsync).toHaveBeenNthCalledWith(
+      2,
+      'UPDATE houses SET organization_local_id = NULL WHERE organization_local_id = ?;',
+      ['srv:7'],
+    );
+    expect(db.runAsync).toHaveBeenNthCalledWith(
+      3,
+      'UPDATE house_tariffs SET organization_local_id = NULL WHERE organization_local_id = ?;',
+      ['srv:7'],
+    );
+    expect(db.runAsync).toHaveBeenNthCalledWith(
+      4,
+      'DELETE FROM organizations WHERE local_id = ?;',
+      ['srv:7'],
+    );
+  });
+
+  it('removeByServerId is a no-op when the organization is not found locally', async () => {
+    const db = createMockDb();
+    db.getFirstAsync.mockResolvedValue(null);
+    const repo = createOrganizationsRepository(db);
+
+    await expect(repo.removeByServerId(999)).resolves.toBeUndefined();
+
+    expect(db.withTransactionAsync).not.toHaveBeenCalled();
+    expect(db.runAsync).not.toHaveBeenCalled();
+  });
 });

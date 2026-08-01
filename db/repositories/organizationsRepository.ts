@@ -18,6 +18,7 @@ export interface OrganizationsRepository {
     employees: Employee[],
   ): Promise<void>;
   removeEmployeeByServerId(employeeServerId: number): Promise<void>;
+  removeByServerId(serverId: number): Promise<void>;
 }
 
 export function createOrganizationsRepository(db: SqlExecutor): OrganizationsRepository {
@@ -102,6 +103,40 @@ export function createOrganizationsRepository(db: SqlExecutor): OrganizationsRep
 
     async removeEmployeeByServerId(employeeServerId: number) {
       await db.runAsync('DELETE FROM employees WHERE server_id = ?;', [employeeServerId]);
+    },
+
+    async removeByServerId(serverId: number) {
+      const orgRow = await db.getFirstAsync<{ local_id: string }>(
+        'SELECT local_id FROM organizations WHERE server_id = ?;',
+        [serverId],
+      );
+      if (!orgRow) return;
+      const organizationLocalId = orgRow.local_id;
+
+      // employees.organization_local_id — NOT NULL FK на organizations(local_id),
+      // а PRAGMA foreign_keys = ON проверяет её сразу при каждом стейтменте
+      // транзакции, а не только в конце — поэтому сотрудников удаляем первыми,
+      // до того как строка организации перестанет существовать. houses и
+      // house_tariffs, наоборот, ссылаются на организацию через nullable FK
+      // (как и в housesRepository.upsertFromServer при отсутствующей
+      // организации), поэтому дом/тариф не удаляются, а просто отвязываются —
+      // они продолжают существовать независимо от организации.
+      await db.withTransactionAsync(async () => {
+        await db.runAsync('DELETE FROM employees WHERE organization_local_id = ?;', [
+          organizationLocalId,
+        ]);
+        await db.runAsync(
+          'UPDATE houses SET organization_local_id = NULL WHERE organization_local_id = ?;',
+          [organizationLocalId],
+        );
+        await db.runAsync(
+          'UPDATE house_tariffs SET organization_local_id = NULL WHERE organization_local_id = ?;',
+          [organizationLocalId],
+        );
+        await db.runAsync('DELETE FROM organizations WHERE local_id = ?;', [
+          organizationLocalId,
+        ]);
+      });
     },
   };
 }

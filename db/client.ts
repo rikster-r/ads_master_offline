@@ -43,3 +43,28 @@ export function getDb(): Promise<SQLiteDatabase> {
   }
   return dbPromise;
 }
+
+// Порядок важен: PRAGMA foreign_keys = ON (openAndMigrate) проверяет внешние
+// ключи сразу на каждом стейтmenте транзакции, а не только в конце — поэтому
+// таблицы с REFERENCES на houses/organizations (db/migrations/001_initial.ts)
+// должны удаляться раньше самих houses/organizations. sync_meta тоже
+// очищается намеренно: там хранится initial_download_completed_at
+// (sync/initialDownload.ts), и если оставить её нетронутой после того как
+// остальные таблицы уже пусты, следующий логин решит, что первичная
+// загрузка уже выполнена, и не станет её повторять.
+export async function clearAllLocalData(): Promise<void> {
+  const db = await getDb();
+  await db.withTransactionAsync(async () => {
+    await db.runAsync('DELETE FROM house_files;');
+    await db.runAsync('DELETE FROM except_service_times;');
+    await db.runAsync('DELETE FROM house_tariffs;');
+    await db.runAsync('DELETE FROM employees;');
+    await db.runAsync('DELETE FROM houses;');
+    await db.runAsync('DELETE FROM organizations;');
+    await db.runAsync('DELETE FROM branches;');
+    await db.runAsync('DELETE FROM schedules;');
+    await db.runAsync('DELETE FROM address_types;');
+    await db.runAsync('DELETE FROM resource_organizations;');
+    await db.runAsync('DELETE FROM sync_meta;');
+  });
+}
