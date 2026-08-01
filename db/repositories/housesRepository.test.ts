@@ -216,4 +216,36 @@ describe('createHousesRepository', () => {
     expect(organizationLocalIdIndex).toBeGreaterThanOrEqual(0);
     expect(housesParams[organizationLocalIdIndex]).toBeNull();
   });
+
+  it('removeByServerId deletes the house and its child rows by local_id', async () => {
+    const db = createMockDb();
+    const repo = createHousesRepository(db);
+
+    await repo.removeByServerId(100);
+
+    expect(db.withTransactionAsync).toHaveBeenCalledTimes(1);
+
+    // Порядок важен: house_files/except_service_times/house_tariffs ссылаются
+    // на houses.local_id через REFERENCES (Chunk 1), поэтому дочерние таблицы
+    // обязаны удаляться раньше родительской — toHaveBeenNthCalledWith проверяет
+    // порядок вызовов, а не просто факт вызова (в отличие от toHaveBeenCalledWith).
+    expect(db.runAsync).toHaveBeenNthCalledWith(
+      1,
+      'DELETE FROM house_files WHERE house_local_id = ?;',
+      ['srv:100'],
+    );
+    expect(db.runAsync).toHaveBeenNthCalledWith(
+      2,
+      'DELETE FROM except_service_times WHERE house_local_id = ?;',
+      ['srv:100'],
+    );
+    expect(db.runAsync).toHaveBeenNthCalledWith(
+      3,
+      'DELETE FROM house_tariffs WHERE house_local_id = ?;',
+      ['srv:100'],
+    );
+    expect(db.runAsync).toHaveBeenNthCalledWith(4, 'DELETE FROM houses WHERE local_id = ?;', [
+      'srv:100',
+    ]);
+  });
 });

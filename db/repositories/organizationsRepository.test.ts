@@ -111,4 +111,15 @@ describe('createOrganizationsRepository', () => {
     expect(db.withTransactionAsync).not.toHaveBeenCalled();
     expect(db.runAsync).not.toHaveBeenCalled();
   });
+
+  it('removeEmployeeByServerId deletes the employee row', async () => {
+    const db = createMockDb();
+    const repo = createOrganizationsRepository(db);
+
+    await repo.removeEmployeeByServerId(55);
+
+    expect(db.runAsync).toHaveBeenCalledWith('DELETE FROM employees WHERE server_id = ?;', [
+      55,
+    ]);
+  });
 });

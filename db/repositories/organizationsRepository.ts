@@ -17,6 +17,7 @@ export interface OrganizationsRepository {
     organizationServerId: number,
     employees: Employee[],
   ): Promise<void>;
+  removeEmployeeByServerId(employeeServerId: number): Promise<void>;
 }
 
 export function createOrganizationsRepository(db: SqlExecutor): OrganizationsRepository {
@@ -97,6 +98,10 @@ export function createOrganizationsRepository(db: SqlExecutor): OrganizationsRep
           );
         }
       });
+    },
+
+    async removeEmployeeByServerId(employeeServerId: number) {
+      await db.runAsync('DELETE FROM employees WHERE server_id = ?;', [employeeServerId]);
     },
   };
 }

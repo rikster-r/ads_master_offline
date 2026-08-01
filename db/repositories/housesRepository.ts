@@ -21,6 +21,7 @@ export interface HousesRepository {
   getDetailByServerId(serverId: number): Promise<HouseDetailed | null>;
   getSummariesByOrganizationServerId(organizationServerId: number): Promise<House[]>;
   upsertFromServer(house: HouseDetailed): Promise<void>;
+  removeByServerId(serverId: number): Promise<void>;
 }
 
 export function createHousesRepository(db: SqlExecutor): HousesRepository {
@@ -135,6 +136,18 @@ export function createHousesRepository(db: SqlExecutor): HousesRepository {
             [file.id, localId, file.name, file.format, file.mime_type, file.size, file.file],
           );
         }
+      });
+    },
+
+    async removeByServerId(serverId: number) {
+      const localId = `srv:${serverId}`;
+      await db.withTransactionAsync(async () => {
+        await db.runAsync('DELETE FROM house_files WHERE house_local_id = ?;', [localId]);
+        await db.runAsync('DELETE FROM except_service_times WHERE house_local_id = ?;', [
+          localId,
+        ]);
+        await db.runAsync('DELETE FROM house_tariffs WHERE house_local_id = ?;', [localId]);
+        await db.runAsync('DELETE FROM houses WHERE local_id = ?;', [localId]);
       });
     },
   };
