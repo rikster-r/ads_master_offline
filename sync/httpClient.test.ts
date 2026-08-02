@@ -62,6 +62,34 @@ describe('apiSendJson', () => {
     expect(result).toEqual({ ok: true, data: { id: 1 } });
   });
 
+  it('calls fetch with the correct method, headers, and JSON body', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve({ id: 1 }),
+    }) as unknown as typeof fetch;
+
+    await apiSendJson('POST', 'https://x/houses', 'token123', { a: 1 });
+
+    expect(global.fetch).toHaveBeenCalledWith('https://x/houses', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer token123' },
+      body: JSON.stringify({ a: 1 }),
+    });
+  });
+
+  it('treats a malformed 2xx body as ok:true with undefined data', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: () => Promise.reject(new SyntaxError('Unexpected token')),
+    }) as unknown as typeof fetch;
+
+    const result = await apiSendJson('POST', 'https://x/houses', 'token', { a: 1 });
+
+    expect(result).toEqual({ ok: true, data: undefined });
+  });
+
   it('classifies 401 without throwing', async () => {
     global.fetch = jest.fn().mockResolvedValue({
       ok: false,
@@ -86,6 +114,20 @@ describe('apiSendJson', () => {
     expect(result.ok).toBe(false);
     expect((result as any).kind).toBe('422');
     expect((result as any).error).toContain('required');
+  });
+
+  it('treats a malformed 422 body the same as a literal JSON null', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: false,
+      status: 422,
+      json: () => Promise.reject(new SyntaxError('Unexpected token')),
+    }) as unknown as typeof fetch;
+
+    const result = await apiSendJson('POST', 'https://x/houses', 'token', {});
+
+    expect(result.ok).toBe(false);
+    expect((result as any).kind).toBe('422');
+    expect((result as any).error).toBe('null');
   });
 
   it('classifies a thrown network error as kind: network', async () => {
