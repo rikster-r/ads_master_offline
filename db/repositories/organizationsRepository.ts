@@ -119,12 +119,29 @@ export function createOrganizationsRepository(db: SqlExecutor): OrganizationsRep
       if (!orgRow) return;
       const organizationLocalId = orgRow.local_id;
 
+      // Собираем local_id уже существующих сотрудников ДО DELETE ниже — иначе
+      // лукап по server_id внутри employeeToRow не найдёт уже удалённую строку
+      // и всегда переключит local_id офлайн-созданного-и-синхронизированного
+      // сотрудника на srv:<id>.
+      const existingEmployees = await db.getAllAsync<{
+        local_id: string;
+        server_id: number | null;
+      }>('SELECT local_id, server_id FROM employees WHERE organization_local_id = ?;', [
+        organizationLocalId,
+      ]);
+      const existingLocalIdByServerId = new Map(
+        existingEmployees
+          .filter((e) => e.server_id !== null)
+          .map((e) => [e.server_id as number, e.local_id]),
+      );
+
       await db.withTransactionAsync(async () => {
         await db.runAsync('DELETE FROM employees WHERE organization_local_id = ?;', [
           organizationLocalId,
         ]);
         for (const employee of employees) {
-          const row = employeeToRow(employee, organizationLocalId);
+          const existingLocalId = existingLocalIdByServerId.get(employee.id) ?? null;
+          const row = employeeToRow(employee, organizationLocalId, existingLocalId);
           const columns = Object.keys(row);
           await db.runAsync(
             `INSERT OR REPLACE INTO employees (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')});`,

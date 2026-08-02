@@ -139,6 +139,28 @@ describe('createOrganizationsRepository', () => {
     expect(db.runAsync).not.toHaveBeenCalled();
   });
 
+  it('preserves an already-synced employee local_id across replaceEmployeesForOrganization, even though the row is deleted and reinserted', async () => {
+    const db = createMockDb();
+    const repo = createOrganizationsRepository(db);
+    db.getFirstAsync.mockResolvedValue({ local_id: 'org-local-id' });
+    db.getAllAsync.mockImplementation((sql: string) => {
+      if (sql.includes('SELECT local_id, server_id FROM employees')) {
+        return Promise.resolve([{ local_id: 'employee-local-uuid', server_id: 5 }]);
+      }
+      return Promise.resolve([]);
+    });
+
+    await repo.replaceEmployeesForOrganization(1, [
+      { id: 5, organization_id: 1, full_name: 'A', position: 'B', phone: '1', note: null },
+    ]);
+
+    const insertCall = db.runAsync.mock.calls.find(([sql]) =>
+      sql.startsWith('INSERT OR REPLACE INTO employees'),
+    );
+    expect(insertCall![1]).toContain('employee-local-uuid');
+    expect(insertCall![1]).not.toContain('srv:5');
+  });
+
   it('removeEmployeeByServerId deletes the employee row', async () => {
     const db = createMockDb();
     const repo = createOrganizationsRepository(db);
