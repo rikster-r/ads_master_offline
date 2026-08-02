@@ -37,7 +37,7 @@ export const compareHouses = (a: House, b: House): number => {
   return naturalCompareHouseNumber(a.number, b.number);
 };
 
-export const sortHouses = (houses: House[]): House[] => {
+export const sortHouses = <T extends House>(houses: T[]): T[] => {
   const keyed = houses.map((h) => ({ h, key: parseStreet(h.street) }));
   keyed.sort((a, b) => {
     const sa = a.key, sb = b.key;
