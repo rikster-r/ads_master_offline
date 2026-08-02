@@ -20,6 +20,8 @@ export const useOrganizationDetails = (localId: string) => {
   }, [localId]);
 
   const { data: branch } = useLocalQuery(async () => {
+    // branch_id here is organization's server id (a read-only lookup
+    // reference), not the organization's own local_id — keep this as a server-id lookup.
     if (!organization?.branch_id) return undefined;
     const repo = await getBranchesRepository();
     const branches = await repo.getAll();

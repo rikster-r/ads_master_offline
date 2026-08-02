@@ -34,6 +34,8 @@ export function useHouseDetails(localId: string) {
   }, [house?.house_tariff?.branch_id]);
 
   const { data: organization } = useLocalQuery(async () => {
+    // organization_id here is house_tariff's server id (a read-only lookup
+    // reference), not the house's own local_id — keep this as a server-id lookup.
     const organizationId = house?.house_tariff?.organization_id;
     if (!organizationId) return undefined;
     const parsedOrganizationId = parseInt(organizationId, 10);
