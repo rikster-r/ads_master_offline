@@ -160,6 +160,13 @@ const EditHouseFiles = () => {
 
   const handleSubmitFiles = async () => {
     if (newFiles.length === 0) return;
+    if (!house?.id) {
+      Alert.alert(
+        'Недоступно',
+        'Загрузка файлов недоступна, пока дом не синхронизирован с сервером.',
+      );
+      return;
+    }
 
     setIsUploading(true);
 
@@ -175,7 +182,7 @@ const EditHouseFiles = () => {
       });
 
       const response = await fetch(
-        `${process.env.EXPO_PUBLIC_API_URL}/houses/${id}/files`,
+        `${process.env.EXPO_PUBLIC_API_URL}/houses/${house?.id}/files`,
         {
           method: 'POST',
           headers: {
@@ -203,7 +210,7 @@ const EditHouseFiles = () => {
       setNewFiles([]);
       try {
         const refreshDeps = await createLiveRefreshDeps(token as string);
-        await refreshHouseFromServer(refreshDeps, parseInt(id));
+        await refreshHouseFromServer(refreshDeps, house.id as number);
       } catch (refreshError) {
         console.error('Failed to refresh local cache:', refreshError);
       }
@@ -217,6 +224,14 @@ const EditHouseFiles = () => {
   };
 
   const handleDeleteFile = async (fileId: number) => {
+    if (!house?.id) {
+      Alert.alert(
+        'Недоступно',
+        'Удаление файлов недоступно, пока дом не синхронизирован с сервером.',
+      );
+      return;
+    }
+
     Alert.alert('Удалить файл', 'Вы уверены, что хотите удалить этот файл?', [
       { text: 'Отмена', style: 'cancel' },
       {
@@ -238,7 +253,7 @@ const EditHouseFiles = () => {
 
             try {
               const refreshDeps = await createLiveRefreshDeps(token as string);
-              await refreshHouseFromServer(refreshDeps, parseInt(id));
+              await refreshHouseFromServer(refreshDeps, house.id as number);
             } catch (refreshError) {
               console.error('Failed to refresh local cache:', refreshError);
             }

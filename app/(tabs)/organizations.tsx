@@ -120,7 +120,7 @@ const OrganizationsPage = () => {
       {/* Organizations List */}
       <FlatList
         data={filteredOrganizations}
-        keyExtractor={(item) => item.id.toString()}
+        keyExtractor={(item) => item.local_id}
         renderItem={({ item }) => (
           <OrganizationCard
             item={item}
@@ -128,7 +128,7 @@ const OrganizationsPage = () => {
             onPress={() =>
               router.push({
                 pathname: `/organizations/[id]`,
-                params: { id: item.id },
+                params: { id: item.local_id },
               })
             }
           />

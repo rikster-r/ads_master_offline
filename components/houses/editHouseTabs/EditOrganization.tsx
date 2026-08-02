@@ -49,8 +49,8 @@ const EditHouseOrganization = ({ setHasUnsavedChanges }: Props) => {
   const { house, isLoading: houseLoading } = useHouseDetails(id);
   const insets = useSafeAreaInsets();
 
-  // Get organization ID from house
-  const organizationId = house?.organization_id?.toString() || '';
+  // Get organization local_id from house
+  const organizationId = house?.organization_local_id ?? '';
 
   // Fetch organization details
   const {

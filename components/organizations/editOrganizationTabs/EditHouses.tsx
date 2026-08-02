@@ -130,9 +130,9 @@ export const EditOrgHouses = () => {
           <GeistText weight={600} style={styles.sectionTitle}>
             Дома ({filteredHouses.length})
           </GeistText>
-          {filteredHouses.map((house: House, index: number) => (
+          {filteredHouses.map((house: House & { local_id: string }, index: number) => (
             <View
-              key={house.id}
+              key={house.local_id}
               style={[styles.houseRow, index > 0 && styles.houseRowBorder]}
             >
               <TouchableOpacity
@@ -141,7 +141,7 @@ export const EditOrgHouses = () => {
                 onPress={() =>
                   router.push({
                     pathname: '/houses/[id]',
-                    params: { id: house.id },
+                    params: { id: house.local_id },
                   })
                 }
               >
@@ -173,7 +173,7 @@ export const EditOrgHouses = () => {
                   onPress={() =>
                     router.push({
                       pathname: '/houses/[id]/edit',
-                      params: { id: house.id },
+                      params: { id: house.local_id },
                     })
                   }
                 >

@@ -54,21 +54,21 @@ const HousesPage = () => {
   }, [router]);
 
   const handleHousePress = useCallback(
-    (id: number) => {
+    (localId: string) => {
       router.push({
         pathname: `/houses/[id]`,
-        params: { id: id.toString() },
+        params: { id: localId },
       });
     },
     [router],
   );
 
   const renderHouseItem = useCallback(
-    ({ item }: { item: House }) => (
+    ({ item }: { item: House & { local_id: string } }) => (
       <HouseCard
         item={item}
         addressTypeName={addressTypeMap.get(item.address_type_id)}
-        onPress={() => handleHousePress(item.id)}
+        onPress={() => handleHousePress(item.local_id)}
       />
     ),
     [addressTypeMap, handleHousePress],
@@ -147,7 +147,7 @@ const HousesPage = () => {
       {/* Houses List */}
       <LegendList
         data={filteredHouses}
-        keyExtractor={(item) => item.id.toString()}
+        keyExtractor={(item) => item.local_id}
         renderItem={renderHouseItem}
         contentContainerStyle={styles.listContent}
         showsVerticalScrollIndicator={false}

@@ -23,18 +23,18 @@ const ViewHouseOrganization = () => {
   const insets = useSafeAreaInsets();
   const { house, isLoading: houseLoading } = useHouseDetails(id);
 
-  const servOrgId = house?.organization_id?.toString() || '';
+  const organizationLocalId = house?.organization_local_id ?? '';
   const {
     organization,
     employees,
     isLoading: orgLoading,
-  } = useOrganizationDetails(servOrgId);
+  } = useOrganizationDetails(organizationLocalId);
 
   const callPhone = (phone: string) => {
     if (phone) Linking.openURL(`tel:${phone}`);
   };
 
-  if (houseLoading || (servOrgId && orgLoading)) {
+  if (houseLoading || (organizationLocalId && orgLoading)) {
     return (
       <View style={styles.loadingContainer}>
         <ActivityIndicator size="large" color="#18181B" />

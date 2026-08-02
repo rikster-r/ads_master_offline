@@ -5,7 +5,7 @@ import { GeistText } from '../GeistText';
 import { useRouter } from 'expo-router';
 
 interface HousesListProps {
-  houses: House[];
+  houses: (House & { local_id: string })[];
 }
 
 const HousesList: React.FC<HousesListProps> = ({ houses }) => {
@@ -15,9 +15,9 @@ const HousesList: React.FC<HousesListProps> = ({ houses }) => {
     <View>
       {houses.map((house) => (
         <TouchableOpacity
-          key={house.id}
+          key={house.local_id}
           style={styles.houseCard}
-          onPress={() => router.push(`/houses/${house.id}`)}
+          onPress={() => router.push(`/houses/${house.local_id}`)}
         >
           <Ionicons
             name="location-outline"
