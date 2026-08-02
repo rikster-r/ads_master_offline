@@ -140,6 +140,13 @@ const EditHouseOrganization = ({ setHasUnsavedChanges }: Props) => {
 
       const employeeLocalIds = formData.employees; // local_id strings, per the multi-select fix in this file's MultiSelectField options
 
+      // primaryEntity is the organization being edited, NOT the house named in
+      // endpointTemplate below — this is intentional. The organization is the
+      // entity actually mutated by this request, but the URL is scoped by the
+      // house it belongs to, so the two don't match textually. This composite
+      // shape (primary entity != URL/body-referenced entity) is exactly what
+      // pushQueue.ts's resolve/block logic is built to handle correctly for
+      // non-POST operations — see the detailed comment there for why.
       await queueOperation({
         primaryEntity: { type: 'organization', localId: organization.local_id },
         affectedEntities: [
@@ -158,6 +165,14 @@ const EditHouseOrganization = ({ setHasUnsavedChanges }: Props) => {
           },
         },
         applyLocally: async (db) => {
+          // Only the organization's own scalar fields are applied locally here.
+          // The `employees` reassignment in the body above is NOT reflected
+          // locally — this operation doesn't touch the employees table, so the
+          // local UI keeps showing the old assignments until this op actually
+          // syncs to the server (there's no pull-refresh yet in this plan).
+          // This is a known, accepted gap for this task specifically — do not
+          // treat "relationship fields in the body don't need local handling"
+          // as a general rule for future screens; check per-case.
           await db.runAsync(
             'UPDATE organizations SET address = ?, phones_json = ?, schedule_id = ?, dirty = 1 WHERE local_id = ?;',
             [
