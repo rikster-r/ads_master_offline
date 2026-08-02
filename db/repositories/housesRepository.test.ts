@@ -339,6 +339,7 @@ describe('createHousesRepository', () => {
 
   it('removeByServerId deletes the house and its child rows by local_id', async () => {
     const db = createMockDb();
+    db.getFirstAsync.mockResolvedValue({ local_id: 'srv:100' });
     const repo = createHousesRepository(db);
 
     await repo.removeByServerId(100);
@@ -367,5 +368,28 @@ describe('createHousesRepository', () => {
     expect(db.runAsync).toHaveBeenNthCalledWith(4, 'DELETE FROM houses WHERE local_id = ?;', [
       'srv:100',
     ]);
+  });
+
+  it('looks up the real local_id before cascading deletes, not a recomputed srv:<id>', async () => {
+    const db = createMockDb();
+    const repo = createHousesRepository(db);
+    db.getFirstAsync.mockResolvedValue({ local_id: 'local-uuid-777' });
+
+    await repo.removeByServerId(100);
+
+    for (const call of db.runAsync.mock.calls) {
+      expect(call[1]).toEqual(['local-uuid-777']);
+    }
+  });
+
+  it('removeByServerId does nothing when the house does not exist locally', async () => {
+    const db = createMockDb();
+    db.getFirstAsync.mockResolvedValue(null);
+    const repo = createHousesRepository(db);
+
+    await repo.removeByServerId(100);
+
+    expect(db.withTransactionAsync).not.toHaveBeenCalled();
+    expect(db.runAsync).not.toHaveBeenCalled();
   });
 });

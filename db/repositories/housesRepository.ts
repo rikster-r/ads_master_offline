@@ -16,6 +16,13 @@ const LIST_SELECT = `
   LEFT JOIN organizations ON organizations.local_id = houses.organization_local_id
 `;
 
+export async function removeHouseCascade(db: SqlExecutor, houseLocalId: string): Promise<void> {
+  await db.runAsync('DELETE FROM house_files WHERE house_local_id = ?;', [houseLocalId]);
+  await db.runAsync('DELETE FROM except_service_times WHERE house_local_id = ?;', [houseLocalId]);
+  await db.runAsync('DELETE FROM house_tariffs WHERE house_local_id = ?;', [houseLocalId]);
+  await db.runAsync('DELETE FROM houses WHERE local_id = ?;', [houseLocalId]);
+}
+
 export interface HousesRepository {
   getAllSummaries(): Promise<House[]>;
   getDetailByServerId(serverId: number): Promise<HouseDetailed | null>;
@@ -144,14 +151,13 @@ export function createHousesRepository(db: SqlExecutor): HousesRepository {
     },
 
     async removeByServerId(serverId: number) {
-      const localId = `srv:${serverId}`;
+      const row = await db.getFirstAsync<{ local_id: string }>(
+        'SELECT local_id FROM houses WHERE server_id = ?;',
+        [serverId],
+      );
+      if (!row) return;
       await db.withTransactionAsync(async () => {
-        await db.runAsync('DELETE FROM house_files WHERE house_local_id = ?;', [localId]);
-        await db.runAsync('DELETE FROM except_service_times WHERE house_local_id = ?;', [
-          localId,
-        ]);
-        await db.runAsync('DELETE FROM house_tariffs WHERE house_local_id = ?;', [localId]);
-        await db.runAsync('DELETE FROM houses WHERE local_id = ?;', [localId]);
+        await removeHouseCascade(db, row.local_id);
       });
     },
   };
