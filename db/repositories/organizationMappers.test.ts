@@ -55,6 +55,12 @@ describe('mapOrganizationRow / organizationToRow', () => {
     const org = mapOrganizationRow({ ...row, phones_json: 'not valid json' });
     expect(org.phones).toEqual([]);
   });
+
+  it('organizationToRow uses existingLocalId when given', () => {
+    const org = mapOrganizationRow(row);
+    const rebuilt = organizationToRow(org, 'local-uuid-1');
+    expect(rebuilt.local_id).toBe('local-uuid-1');
+  });
 });
 
 describe('mapEmployeeRow / employeeToRow', () => {
@@ -91,5 +97,18 @@ describe('mapEmployeeRow / employeeToRow', () => {
     const employeeRow = employeeToRow(employee, 'srv:7');
     expect(employeeRow.local_id).toBe('srv:55');
     expect(employeeRow.organization_local_id).toBe('srv:7');
+  });
+
+  it('employeeToRow uses existingLocalId when given', () => {
+    const employee: Employee = {
+      id: 55,
+      organization_id: 7,
+      full_name: 'Иванов Иван Иванович',
+      position: 'Электрик',
+      phone: '+79990000002',
+      note: null,
+    };
+    const employeeRow = employeeToRow(employee, 'org-local-id', 'local-uuid-2');
+    expect(employeeRow.local_id).toBe('local-uuid-2');
   });
 });

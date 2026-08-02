@@ -53,7 +53,11 @@ export function createOrganizationsRepository(db: SqlExecutor): OrganizationsRep
     },
 
     async upsertOrganizationFromServer(org: OrganizationDetailed) {
-      const row = organizationToRow(org);
+      const existing = await db.getFirstAsync<{ local_id: string }>(
+        'SELECT local_id FROM organizations WHERE server_id = ?;',
+        [org.id],
+      );
+      const row = organizationToRow(org, existing?.local_id ?? null);
       const columns = Object.keys(row);
       await db.runAsync(
         `INSERT OR REPLACE INTO organizations (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')});`,

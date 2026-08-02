@@ -50,9 +50,12 @@ export function mapOrganizationRow(row: OrganizationRow): OrganizationDetailed {
   };
 }
 
-export function organizationToRow(org: OrganizationDetailed): Record<string, unknown> {
+export function organizationToRow(
+  org: OrganizationDetailed,
+  existingLocalId?: string | null,
+): Record<string, unknown> {
   return {
-    local_id: `srv:${org.id}`,
+    local_id: existingLocalId ?? `srv:${org.id}`,
     server_id: org.id,
     name: org.name,
     full_name: org.full_name,
@@ -83,9 +86,10 @@ export function mapEmployeeRow(row: EmployeeRow): Employee {
 export function employeeToRow(
   employee: Employee,
   organizationLocalId: string | null,
+  existingLocalId?: string | null,
 ): Record<string, unknown> {
   return {
-    local_id: `srv:${employee.id}`,
+    local_id: existingLocalId ?? `srv:${employee.id}`,
     server_id: employee.id,
     organization_local_id: organizationLocalId,
     full_name: employee.full_name,

@@ -71,6 +71,33 @@ describe('createOrganizationsRepository', () => {
     );
   });
 
+  it('reuses an existing offline-created local_id for organizations', async () => {
+    const db = createMockDb();
+    const repo = createOrganizationsRepository(db);
+    const sampleOrg: OrganizationDetailed = {
+      id: 7,
+      name: 'ООО Ромашка',
+      full_name: null,
+      address: null,
+      phones: [],
+      schedule_id: 1,
+      time_from: '08:00',
+      time_end: '17:00',
+      start_cooperation: '2020-01-01',
+      end_cooperation: null,
+      branch_id: 1,
+      note: null,
+    };
+    db.getFirstAsync.mockResolvedValue({ local_id: 'org-local-uuid' });
+
+    await repo.upsertOrganizationFromServer(sampleOrg);
+
+    const insert = db.runAsync.mock.calls.find(([sql]) =>
+      sql.startsWith('INSERT OR REPLACE INTO organizations'),
+    );
+    expect(insert?.[1]).toContain('org-local-uuid');
+  });
+
   it('replaceEmployeesForOrganization deletes existing employees for the org then inserts the new list, in a transaction', async () => {
     const db = createMockDb();
     db.getFirstAsync.mockResolvedValue({ local_id: 'srv:7' });
