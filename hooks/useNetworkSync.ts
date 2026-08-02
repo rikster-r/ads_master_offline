@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react';
+import { Alert } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
 import { getDb } from '@/db/client';
-import { pushQueue } from '@/sync/pushQueue';
+import { pushQueue, setPushQueueFailureListener } from '@/sync/pushQueue';
 
 // Mounted once, app-wide (app/_layout.tsx), for the two triggers that don't
 // already push the queue elsewhere: catching up on a launch where operations
@@ -40,6 +41,13 @@ export function useNetworkSync(): void {
       }
     });
 
-    return unsubscribe;
+    setPushQueueFailureListener((message) => {
+      Alert.alert('Не удалось сохранить изменения', message);
+    });
+
+    return () => {
+      unsubscribe();
+      setPushQueueFailureListener(null);
+    };
   }, []);
 }
