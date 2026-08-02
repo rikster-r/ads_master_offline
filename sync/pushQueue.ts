@@ -85,6 +85,10 @@ async function isBlockedByFailedCreate(
   return createOp?.status === 'failed';
 }
 
+// Raw substring substitution (no word-boundary/regex matching) — safe ONLY
+// because local_ids are UUIDs, which are never substrings of one another.
+// If local_id generation ever changes to a non-collision-free scheme, this
+// will silently corrupt unrelated endpoint/body text.
 function substitute(text: string, localId: string, serverId: number, quoted: boolean): string {
   const needle = quoted ? `"${localId}"` : localId;
   return text.split(needle).join(String(serverId));
