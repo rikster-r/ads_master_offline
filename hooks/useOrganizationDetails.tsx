@@ -4,9 +4,8 @@ import { createHousesRepository } from '@/db/repositories/housesRepository';
 import { getBranchesRepository } from '@/db/repositories/lookupRepositories';
 import { useLocalQuery } from './useLocalQuery';
 
-export const useOrganizationDetails = (id: string) => {
-  const organizationId = id ? parseInt(id, 10) : NaN;
-  const canFetch = Boolean(id) && !Number.isNaN(organizationId);
+export const useOrganizationDetails = (localId: string) => {
+  const canFetch = Boolean(localId);
 
   const {
     data: organization,
@@ -17,8 +16,8 @@ export const useOrganizationDetails = (id: string) => {
     if (!canFetch) return undefined;
     const db = await getDb();
     const repo = createOrganizationsRepository(db);
-    return (await repo.getDetailByServerId(organizationId)) ?? undefined;
-  }, [id]);
+    return (await repo.getDetailByLocalId(localId)) ?? undefined;
+  }, [localId]);
 
   const { data: branch } = useLocalQuery(async () => {
     if (!organization?.branch_id) return undefined;
@@ -35,8 +34,8 @@ export const useOrganizationDetails = (id: string) => {
     if (!canFetch) return [];
     const db = await getDb();
     const repo = createOrganizationsRepository(db);
-    return repo.getEmployeesByOrganizationServerId(organizationId);
-  }, [id]);
+    return repo.getEmployeesByOrganizationLocalId(localId);
+  }, [localId]);
 
   const {
     data: housesData,
@@ -46,8 +45,8 @@ export const useOrganizationDetails = (id: string) => {
     if (!canFetch) return [];
     const db = await getDb();
     const repo = createHousesRepository(db);
-    return repo.getSummariesByOrganizationServerId(organizationId);
-  }, [id]);
+    return repo.getSummariesByOrganizationLocalId(localId);
+  }, [localId]);
 
   return {
     organization,

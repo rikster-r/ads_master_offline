@@ -8,9 +8,8 @@ import {
 } from '@/db/repositories/lookupRepositories';
 import { useLocalQuery } from './useLocalQuery';
 
-export function useHouseDetails(id: string) {
-  const houseId = id ? parseInt(id, 10) : NaN;
-  const canFetch = Boolean(id) && !Number.isNaN(houseId);
+export function useHouseDetails(localId: string) {
+  const canFetch = Boolean(localId);
 
   const {
     data: house,
@@ -21,8 +20,8 @@ export function useHouseDetails(id: string) {
     if (!canFetch) return undefined;
     const db = await getDb();
     const repo = createHousesRepository(db);
-    return (await repo.getDetailByServerId(houseId)) ?? undefined;
-  }, [id]);
+    return (await repo.getDetailByLocalId(localId)) ?? undefined;
+  }, [localId]);
 
   const { data: branch } = useLocalQuery(async () => {
     const branchId = house?.house_tariff?.branch_id;
