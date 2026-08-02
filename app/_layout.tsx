@@ -1,6 +1,7 @@
 import { routes } from '@/constants/roles';
 import { UserProvider, useUser } from '@/context/currentUser';
 import { useAppInitialization } from '@/hooks/useAppInitialization';
+import { useNetworkSync } from '@/hooks/useNetworkSync';
 import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import * as NavigationBar from 'expo-navigation-bar';
 import { Stack, usePathname } from 'expo-router';
@@ -21,6 +22,16 @@ function AppContent() {
   const { isAppReady, appError } = useAppInitialization();
   const { user } = useUser();
   const target = !user ? routes.login : routes.initial;
+
+  // App-wide, mounted once regardless of which screen (login,
+  // initial-download, tabs) is currently active. Safe unconditionally: the
+  // hook's own effect no-ops on the offline path, and both pushQueue() and
+  // the pending_operations query it's gated behind are inert before login/
+  // initial-download completes — pushQueue() bails out without a stored
+  // authToken, and no writes can have been queued yet since the screens that
+  // call queueOperation (Task 14) aren't reachable until the routing gate in
+  // app/index.tsx (useInitialDownloadStatus) has passed.
+  useNetworkSync();
 
   useEffect(() => {
     NavigationBar.setButtonStyleAsync('dark');
