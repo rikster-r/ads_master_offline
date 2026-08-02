@@ -8,6 +8,9 @@ import { GeistText } from '@/components/GeistText';
 import { FormActions } from '@/components/formComponents';
 import { useUser } from '@/context/currentUser';
 import { fetcherWithToken } from '@/lib/fetcher';
+import { generateLocalId } from '@/lib/uuid';
+import { getDb } from '@/db/client';
+import { queueOperation } from '@/sync/queueOperation';
 
 // Import step components (to be created)
 import HouseInfoStep from '@/components/houses/createHouseSteps/HouseInfoStep';
@@ -18,12 +21,6 @@ import HouseTechnicalStep from '@/components/houses/createHouseSteps/HouseTechni
 import { useDeduplicatedSchedules } from '@/hooks/useDeduplicatedSchedules';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { formatErrors } from '@/lib/errors';
-import {
-  createLiveRefreshDeps,
-  refreshHouseFromServer,
-  refreshAllHousesFromServer,
-} from '@/sync/refreshEntity';
 
 interface HouseInfo {
   city: string;
@@ -341,6 +338,8 @@ const CreateHouseScreen = () => {
 
     setIsCreating(true);
     try {
+      const houseLocalId = generateLocalId();
+
       // Transform form data to API format
       const payload: any = {
         info: {
@@ -379,6 +378,10 @@ const CreateHouseScreen = () => {
             (p) => p.trim().length > 0,
           ),
           schedule_id: parseInt(formData.organization.schedule_id),
+          // Real server ids, not local_ids: this dropdown only ever offers
+          // already-synced employees (a direct fetch against
+          // /organizations/{id}/employees, not sourced from local SQLite),
+          // so there is no local_id to substitute here — leave as-is.
           employees: formData.organization.employees.map((e) => parseInt(e)),
         },
         other: {
@@ -389,58 +392,154 @@ const CreateHouseScreen = () => {
         },
       };
 
-      const response = await fetch(
-        `${process.env.EXPO_PUBLIC_API_URL}/houses`,
-        {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${token}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify(payload),
-        },
+      // This screen's organization dropdown (`organizations` above, loaded
+      // via a direct useSWRNative fetch against .../organizations) is raw
+      // server data — a { id, name } shape with no local_id, same situation
+      // as the employees field above. Resolve the local_id for the
+      // *selected* organization ourselves, keyed by the server_id the
+      // dropdown gave us, and swap it into the payload before sending.
+      const db = await getDb();
+      const orgRow = await db.getFirstAsync<{ local_id: string }>(
+        'SELECT local_id FROM organizations WHERE server_id = ?;',
+        [parseInt(formData.info.houseTariff.organization_id as string, 10)],
       );
+      const organizationLocalId = orgRow?.local_id ?? null;
 
-      const data = await response.json();
+      // organization_id is required by this screen's own step-1 (case 1 in
+      // validateCurrentStep) client validation, so organizationLocalId
+      // should in practice always resolve — the fallback below only matters
+      // for the rare case where the dropdown (live server fetch) shows an
+      // organization created moments ago that this device's local SQLite
+      // hasn't synced yet. Falling back to the raw parsed-integer id is
+      // fine for this specific field even though it isn't a local_id —
+      // pushQueue's substitution only touches text matching a local_id
+      // string, so a plain integer here passes through untouched and
+      // reaches the server as-is. It only avoids sending a broken
+      // reference; it does not fix the underlying "not synced locally yet"
+      // problem for this organization.
+      const requestPayload = {
+        ...payload,
+        info: {
+          ...payload.info,
+          houseTariff: {
+            ...payload.info.houseTariff,
+            organization_id:
+              organizationLocalId ?? payload.info.houseTariff.organization_id,
+          },
+        },
+      };
 
-      if (!response.ok) {
-        if (response.status === 422) {
-          if (data.errors) {
-            const formattedErrors: FormErrors = formatErrors(data.errors);
+      // Best-effort local approximation of what the server computes for
+      // full_address (geocoding-derived — this client has no way to
+      // reproduce it), mirroring HouseReviewStep's buildAddress display
+      // logic. lat/long have no local equivalent at all (no on-device
+      // geocoding), so they're stored as empty strings. This is a known,
+      // accepted gap for now — same shape as the employees-reassignment gap
+      // documented in EditOrganization.tsx (Task 18): there's no
+      // pull-refresh yet in this plan to correct these fields once the
+      // create syncs, so the real values only reach this device once that
+      // capability exists.
+      const addressParts: string[] = [];
+      if (formData.info.city) addressParts.push(`г ${formData.info.city}`);
+      if (formData.info.street)
+        addressParts.push(`ул ${formData.info.street}`);
+      if (formData.info.number) addressParts.push(`д ${formData.info.number}`);
+      if (formData.info.frame) addressParts.push(`к ${formData.info.frame}`);
+      if (formData.info.building)
+        addressParts.push(`стр ${formData.info.building}`);
+      const fullAddress = addressParts.join(', ');
 
-            setErrors(formattedErrors);
+      await queueOperation({
+        primaryEntity: { type: 'house', localId: houseLocalId },
+        affectedEntities: [
+          { type: 'house', localId: houseLocalId },
+          ...(organizationLocalId
+            ? [
+                {
+                  type: 'organization' as const,
+                  localId: organizationLocalId,
+                },
+              ]
+            : []),
+        ],
+        method: 'POST',
+        endpointTemplate: '/houses',
+        body: requestPayload,
+        applyLocally: async (db) => {
+          // Column set mirrors houseDetailToRow (db/repositories/
+          // houseMappers.ts) wherever a server-shaped equivalent exists,
+          // built directly from formData/payload instead — houseDetailToRow
+          // itself can't be used here since it expects a full server-shaped
+          // HouseDetailed, which doesn't exist yet at creation time.
+          const houseRow: Record<string, unknown> = {
+            local_id: houseLocalId,
+            server_id: null,
+            city: formData.info.city,
+            street: formData.info.street,
+            number: formData.info.number,
+            full_address: fullAddress,
+            region: formData.info.region.trim() || null,
+            area: formData.info.area.trim() || null,
+            complex: formData.info.complex.trim() || null,
+            frame: formData.info.frame.trim() || null,
+            building: formData.info.building.trim() || null,
+            count_entrance: payload.info.count_entrance,
+            count_floor: payload.info.count_floor,
+            count_apartment: payload.info.count_apartment,
+            // houses.square is TEXT (db/migrations/001_initial.ts), unlike
+            // the parsed-float payload.info.square sent to the server above
+            // — keep the raw string here.
+            square: formData.info.square.trim() || null,
+            intercom_code: formData.info.intercom_code.trim() || null,
+            key_location: formData.info.key_location.trim() || null,
+            maintenance_from: formData.info.maintenance_from,
+            maintenance_to: formData.info.maintenance_to,
+            lat: '',
+            long: '',
+            organization_local_id: organizationLocalId,
+            address_type_id: payload.info.address_type_id,
+            commercial: formData.info.commercial ? 1 : 0,
+            note: formData.info.note.trim() || null,
+            created_at: null,
+            server_updated_at: null,
+            deleted_at: null,
+            // Not present on this screen's HouseOther form at all (this
+            // create screen never collects exist_time/arrival_time) — no
+            // data to store yet.
+            exist_time: null,
+            arrival_time: null,
+            barrier: formData.other.barrier ? 1 : 0,
+            basement: formData.other.basement ? 1 : 0,
+            technical_floor: formData.other.technical_floor ? 1 : 0,
+            vru: formData.other.vru?.trim() || null,
+            dhw: formData.other.dhw?.trim() || null,
+            cws: formData.other.cws?.trim() || null,
+            heating_unit: formData.other.heating_unit?.trim() || null,
+            pump: formData.other.pump?.trim() || null,
+            dirty: 1,
+          };
+          const houseColumns = Object.keys(houseRow);
 
-            // Navigate to first step with errors
-            if (formattedErrors.organization) {
-              setCurrentStep(2);
-            } else if (formattedErrors.other) {
-              setCurrentStep(3);
-            } else if (
-              typeof formattedErrors.info === 'object' &&
-              formattedErrors.info !== null &&
-              'houseTariff' in formattedErrors.info
-            ) {
-              setCurrentStep(1);
-            } else if (formattedErrors.info) {
-              setCurrentStep(0);
-            }
-          }
-          throw new Error('Validation error');
-        }
-        throw new Error('Failed to create house');
-      }
+          await db.runAsync(
+            `INSERT INTO houses (${houseColumns.join(', ')}) VALUES (${houseColumns.map(() => '?').join(', ')});`,
+            houseColumns.map((c) => houseRow[c]),
+          );
 
-      const createdId: number | undefined = data?.id ?? data?.data?.id;
-      try {
-        const refreshDeps = await createLiveRefreshDeps(token as string);
-        if (createdId) {
-          await refreshHouseFromServer(refreshDeps, createdId);
-        } else {
-          await refreshAllHousesFromServer(refreshDeps);
-        }
-      } catch (refreshError) {
-        console.error('Failed to refresh local cache:', refreshError);
-      }
+          await db.runAsync(
+            'INSERT INTO house_tariffs (house_local_id, server_id, branch_id, organization_local_id, date_maintenance_from, date_maintenance_to, rate, sum_rate) VALUES (?, ?, ?, ?, ?, ?, ?, ?);',
+            [
+              houseLocalId,
+              null,
+              payload.info.houseTariff.branch_id,
+              organizationLocalId,
+              payload.info.houseTariff.date_maintenance_from,
+              payload.info.houseTariff.date_maintenance_to,
+              formData.info.houseTariff.rate ? 1 : 0,
+              formData.info.houseTariff.sum_rate?.trim() || null,
+            ],
+          );
+        },
+      });
 
       Alert.alert('Успешно', 'Дом создан успешно', [
         {
@@ -448,10 +547,9 @@ const CreateHouseScreen = () => {
           onPress: () => router.back(),
         },
       ]);
-    } catch (err: any) {
-      if (err.message !== 'Validation error') {
-        Alert.alert('Ошибка', 'Произошла ошибка при создании дома');
-      }
+    } catch (err) {
+      console.error('Error creating house:', err);
+      Alert.alert('Ошибка', 'Произошла ошибка при создании дома');
     } finally {
       setIsCreating(false);
     }
