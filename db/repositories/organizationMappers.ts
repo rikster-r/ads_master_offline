@@ -79,7 +79,7 @@ export function mapEmployeeRow(row: EmployeeRow): Employee & { local_id: string 
   return {
     local_id: row.local_id,
     id: row.server_id,
-    organization_id: row.organization_server_id as number,
+    organization_id: row.organization_server_id,
     full_name: row.full_name,
     position: row.position,
     phone: row.phone,

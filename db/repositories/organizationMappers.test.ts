@@ -101,6 +101,20 @@ describe('mapEmployeeRow / employeeToRow', () => {
     expect(employeeRow.organization_local_id).toBe('srv:7');
   });
 
+  it('maps a null joined organization_server_id to organization_id: null, without crashing', () => {
+    expect(mapEmployeeRow({ ...row, organization_server_id: null })).toEqual<
+      Employee & { local_id: string }
+    >({
+      local_id: 'srv:55',
+      id: 55,
+      organization_id: null,
+      full_name: 'Иванов Иван Иванович',
+      position: 'Электрик',
+      phone: '+79990000002',
+      note: null,
+    });
+  });
+
   it('employeeToRow uses existingLocalId when given', () => {
     const employee: Employee = {
       id: 55,

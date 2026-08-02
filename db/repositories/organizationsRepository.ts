@@ -54,6 +54,12 @@ export async function removeOrganizationCascade(
   await db.runAsync('DELETE FROM organizations WHERE local_id = ?;', [organizationLocalId]);
 }
 
+const EMPLOYEES_SELECT = `
+  SELECT employees.*, organizations.server_id AS organization_server_id
+  FROM employees
+  LEFT JOIN organizations ON organizations.local_id = employees.organization_local_id
+`;
+
 export function createOrganizationsRepository(db: SqlExecutor): OrganizationsRepository {
   return {
     async getAllSummaries() {
@@ -82,12 +88,7 @@ export function createOrganizationsRepository(db: SqlExecutor): OrganizationsRep
 
     async getEmployeesByOrganizationServerId(organizationServerId: number) {
       const rows = await db.getAllAsync<EmployeeRow>(
-        `
-          SELECT employees.*, organizations.server_id AS organization_server_id
-          FROM employees
-          LEFT JOIN organizations ON organizations.local_id = employees.organization_local_id
-          WHERE organizations.server_id = ?;
-        `,
+        `${EMPLOYEES_SELECT} WHERE organizations.server_id = ?;`,
         [organizationServerId],
       );
       return rows.map(mapEmployeeRow);
@@ -95,12 +96,7 @@ export function createOrganizationsRepository(db: SqlExecutor): OrganizationsRep
 
     async getEmployeesByOrganizationLocalId(organizationLocalId: string) {
       const rows = await db.getAllAsync<EmployeeRow>(
-        `
-          SELECT employees.*, organizations.server_id AS organization_server_id
-          FROM employees
-          LEFT JOIN organizations ON organizations.local_id = employees.organization_local_id
-          WHERE employees.organization_local_id = ?;
-        `,
+        `${EMPLOYEES_SELECT} WHERE employees.organization_local_id = ?;`,
         [organizationLocalId],
       );
       return rows.map(mapEmployeeRow);

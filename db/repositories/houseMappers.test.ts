@@ -127,6 +127,8 @@ describe('mapHouseDetailRow', () => {
     ]);
 
     expect(houseDetailed.id).toBe(100);
+    expect(houseDetailed.local_id).toBe('srv:100');
+    expect(houseDetailed.organization_local_id).toBe('srv:7');
     expect(houseDetailed.barrier).toBe(true);
     expect(houseDetailed.basement).toBe(false);
     expect(houseDetailed.house_tariff).toEqual({

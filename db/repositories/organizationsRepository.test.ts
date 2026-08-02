@@ -81,6 +81,27 @@ describe('createOrganizationsRepository', () => {
     );
   });
 
+  it('getEmployeesByOrganizationLocalId returns organization_id: null for an employee of an org that is not synced yet (null joined organization_server_id)', async () => {
+    const db = createMockDb();
+    db.getAllAsync.mockResolvedValue([
+      {
+        local_id: 'employee-local-1',
+        server_id: 55,
+        organization_server_id: null,
+        full_name: 'Иванов Иван Иванович',
+        position: 'Электрик',
+        phone: '+79990000002',
+        note: null,
+      },
+    ]);
+    const repo = createOrganizationsRepository(db);
+
+    const result = await repo.getEmployeesByOrganizationLocalId('org-local-1');
+
+    expect(result).toHaveLength(1);
+    expect(result[0].organization_id).toBeNull();
+  });
+
   it('upsertOrganizationFromServer writes a row via INSERT OR REPLACE', async () => {
     const db = createMockDb();
     const repo = createOrganizationsRepository(db);

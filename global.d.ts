@@ -138,7 +138,7 @@ interface ResourceOrganization {
 
 interface Employee {
   id: number;
-  organization_id: number;
+  organization_id: number | null;
   full_name: string;
   position: string;
   phone: string;

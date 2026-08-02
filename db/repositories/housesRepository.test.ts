@@ -220,7 +220,7 @@ describe('createHousesRepository', () => {
     expect(result[0].local_id).toBe('local-1');
   });
 
-  it('getDetailByLocalId looks up by houses.local_id, not server_id', async () => {
+  it('getDetailByLocalId looks up by houses.local_id, not server_id, and returns the resolved local_id/organization_local_id', async () => {
     const db = createMockDb();
     db.getFirstAsync.mockResolvedValue({
       local_id: 'local-1',
@@ -244,8 +244,8 @@ describe('createHousesRepository', () => {
       maintenance_to: '17:00',
       lat: '55.75',
       long: '37.61',
-      organization_server_id: null,
-      organization_local_id: null,
+      organization_server_id: 7,
+      organization_local_id: 'org-local-1',
       address_type_id: 2,
       commercial: 0,
       note: null,
@@ -266,15 +266,17 @@ describe('createHousesRepository', () => {
     db.getAllAsync.mockResolvedValue([]);
     const repo = createHousesRepository(db);
 
-    await repo.getDetailByLocalId('local-1');
+    const result = await repo.getDetailByLocalId('local-1');
 
     expect(db.getFirstAsync).toHaveBeenCalledWith(
       expect.stringContaining('houses.local_id = ?'),
       ['local-1'],
     );
+    expect(result?.local_id).toBe('local-1');
+    expect(result?.organization_local_id).toBe('org-local-1');
   });
 
-  it('getSummariesByOrganizationLocalId filters by houses.organization_local_id directly, no join needed', async () => {
+  it('getSummariesByOrganizationLocalId filters directly on houses.organization_local_id (no join needed for the filter itself)', async () => {
     const db = createMockDb();
     db.getAllAsync.mockResolvedValue([]);
     const repo = createHousesRepository(db);
