@@ -21,6 +21,7 @@ export interface HouseListRow {
   lat: string;
   long: string;
   organization_server_id: number | null;
+  organization_local_id: string | null;
   address_type_id: number | null;
   commercial: number;
   note: string | null;
@@ -68,8 +69,9 @@ export interface HouseFileRow {
   url: string;
 }
 
-export function mapHouseListRow(row: HouseListRow): House {
+export function mapHouseListRow(row: HouseListRow): House & { local_id: string } {
   return {
+    local_id: row.local_id,
     id: row.server_id,
     city: row.city,
     street: row.street,
@@ -106,10 +108,11 @@ export function mapHouseDetailRow(
   tariffRow: HouseTariffRow,
   exceptTimes: ExceptServiceTimeRow[],
   files: HouseFileRow[],
-): HouseDetailed {
+): HouseDetailed & { local_id: string; organization_local_id: string | null } {
   const base = mapHouseListRow(row);
   return {
     ...base,
+    organization_local_id: row.organization_local_id,
     exist_time: row.exist_time as string,
     arrival_time: row.arrival_time as string,
     execpt_service_times: exceptTimes.map((t) => ({

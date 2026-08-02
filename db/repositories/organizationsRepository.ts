@@ -9,9 +9,13 @@ import {
 } from './organizationMappers';
 
 export interface OrganizationsRepository {
-  getAllSummaries(): Promise<Organization[]>;
-  getDetailByServerId(serverId: number): Promise<OrganizationDetailed | null>;
+  getAllSummaries(): Promise<(Organization & { local_id: string })[]>;
+  getDetailByServerId(serverId: number): Promise<(OrganizationDetailed & { local_id: string }) | null>;
+  getDetailByLocalId(localId: string): Promise<(OrganizationDetailed & { local_id: string }) | null>;
   getEmployeesByOrganizationServerId(organizationServerId: number): Promise<Employee[]>;
+  getEmployeesByOrganizationLocalId(
+    organizationLocalId: string,
+  ): Promise<(Employee & { local_id: string })[]>;
   upsertOrganizationFromServer(org: OrganizationDetailed): Promise<void>;
   replaceEmployeesForOrganization(
     organizationServerId: number,
@@ -53,17 +57,25 @@ export async function removeOrganizationCascade(
 export function createOrganizationsRepository(db: SqlExecutor): OrganizationsRepository {
   return {
     async getAllSummaries() {
-      const rows = await db.getAllAsync<{ server_id: number; name: string }>(
-        'SELECT server_id, name FROM organizations;',
+      const rows = await db.getAllAsync<{ local_id: string; server_id: number; name: string }>(
+        'SELECT local_id, server_id, name FROM organizations;',
         [],
       );
-      return rows.map((r) => ({ id: r.server_id, name: r.name }));
+      return rows.map((r) => ({ local_id: r.local_id, id: r.server_id, name: r.name }));
     },
 
     async getDetailByServerId(serverId: number) {
       const row = await db.getFirstAsync<OrganizationRow>(
         'SELECT * FROM organizations WHERE server_id = ?;',
         [serverId],
+      );
+      return row ? mapOrganizationRow(row) : null;
+    },
+
+    async getDetailByLocalId(localId: string) {
+      const row = await db.getFirstAsync<OrganizationRow>(
+        'SELECT * FROM organizations WHERE local_id = ?;',
+        [localId],
       );
       return row ? mapOrganizationRow(row) : null;
     },
@@ -77,6 +89,19 @@ export function createOrganizationsRepository(db: SqlExecutor): OrganizationsRep
           WHERE organizations.server_id = ?;
         `,
         [organizationServerId],
+      );
+      return rows.map(mapEmployeeRow);
+    },
+
+    async getEmployeesByOrganizationLocalId(organizationLocalId: string) {
+      const rows = await db.getAllAsync<EmployeeRow>(
+        `
+          SELECT employees.*, organizations.server_id AS organization_server_id
+          FROM employees
+          LEFT JOIN organizations ON organizations.local_id = employees.organization_local_id
+          WHERE employees.organization_local_id = ?;
+        `,
+        [organizationLocalId],
       );
       return rows.map(mapEmployeeRow);
     },

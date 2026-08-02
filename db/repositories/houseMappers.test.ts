@@ -30,6 +30,7 @@ const baseListRow: HouseListRow = {
   lat: '55.75',
   long: '37.61',
   organization_server_id: 7,
+  organization_local_id: 'srv:7',
   address_type_id: 2,
   commercial: 0,
   note: null,
@@ -42,7 +43,8 @@ describe('mapHouseListRow', () => {
   it('maps a flat SQLite row to a House, resolving organization_id from the join', () => {
     const house = mapHouseListRow(baseListRow);
 
-    expect(house).toEqual<House>({
+    expect(house).toEqual<House & { local_id: string }>({
+      local_id: 'srv:100',
       id: 100,
       city: 'Москва',
       street: 'ул. Ленина',

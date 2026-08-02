@@ -27,7 +27,8 @@ describe('mapOrganizationRow / organizationToRow', () => {
 
   it('maps a row to OrganizationDetailed, parsing phones_json', () => {
     const org = mapOrganizationRow(row);
-    expect(org).toEqual<OrganizationDetailed>({
+    expect(org).toEqual<OrganizationDetailed & { local_id: string }>({
+      local_id: 'srv:7',
       id: 7,
       name: 'ООО Ромашка',
       full_name: 'Общество с ограниченной ответственностью "Ромашка"',
@@ -75,7 +76,8 @@ describe('mapEmployeeRow / employeeToRow', () => {
   };
 
   it('maps a row to Employee, resolving organization_id from the join', () => {
-    expect(mapEmployeeRow(row)).toEqual<Employee>({
+    expect(mapEmployeeRow(row)).toEqual<Employee & { local_id: string }>({
+      local_id: 'srv:55',
       id: 55,
       organization_id: 7,
       full_name: 'Иванов Иван Иванович',

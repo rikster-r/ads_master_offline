@@ -22,9 +22,19 @@ describe('createOrganizationsRepository', () => {
     await repo.getAllSummaries();
 
     expect(db.getAllAsync).toHaveBeenCalledWith(
-      'SELECT server_id, name FROM organizations;',
+      'SELECT local_id, server_id, name FROM organizations;',
       [],
     );
+  });
+
+  it('getAllSummaries includes local_id per row', async () => {
+    const db = createMockDb();
+    db.getAllAsync.mockResolvedValue([{ local_id: 'local-1', server_id: 1, name: 'X' }]);
+    const repo = createOrganizationsRepository(db);
+
+    const result = await repo.getAllSummaries();
+
+    expect(result[0].local_id).toBe('local-1');
   });
 
   it('getDetailByServerId returns null when missing', async () => {
@@ -32,6 +42,18 @@ describe('createOrganizationsRepository', () => {
     const repo = createOrganizationsRepository(db);
 
     expect(await repo.getDetailByServerId(999)).toBeNull();
+  });
+
+  it('getDetailByLocalId looks up by organizations.local_id', async () => {
+    const db = createMockDb();
+    const repo = createOrganizationsRepository(db);
+
+    await repo.getDetailByLocalId('local-1');
+
+    expect(db.getFirstAsync).toHaveBeenCalledWith(
+      expect.stringContaining('WHERE local_id = ?'),
+      ['local-1'],
+    );
   });
 
   it('getEmployeesByOrganizationServerId joins employees to organizations', async () => {
@@ -43,6 +65,19 @@ describe('createOrganizationsRepository', () => {
     expect(db.getAllAsync).toHaveBeenCalledWith(
       expect.stringContaining('WHERE organizations.server_id = ?'),
       [7],
+    );
+  });
+
+  it('getEmployeesByOrganizationLocalId filters by employees.organization_local_id directly', async () => {
+    const db = createMockDb();
+    db.getAllAsync.mockResolvedValue([]);
+    const repo = createOrganizationsRepository(db);
+
+    await repo.getEmployeesByOrganizationLocalId('org-local-1');
+
+    expect(db.getAllAsync).toHaveBeenCalledWith(
+      expect.stringContaining('employees.organization_local_id = ?'),
+      ['org-local-1'],
     );
   });
 

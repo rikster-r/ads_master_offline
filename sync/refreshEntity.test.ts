@@ -16,7 +16,13 @@ function createFakeHousesRepository(): HousesRepository & { upserted: HouseDetai
     async getDetailByServerId() {
       return null;
     },
+    async getDetailByLocalId() {
+      return null;
+    },
     async getSummariesByOrganizationServerId() {
+      return [];
+    },
+    async getSummariesByOrganizationLocalId() {
       return [];
     },
     async upsertFromServer(house: HouseDetailed) {
@@ -39,8 +45,14 @@ function createFakeOrganizationsRepository(): OrganizationsRepository & {
     async getDetailByServerId() {
       return null;
     },
+    async getDetailByLocalId() {
+      return null;
+    },
     async getEmployeesByOrganizationServerId(organizationServerId: number) {
       return this.employeesByOrg[organizationServerId] ?? [];
+    },
+    async getEmployeesByOrganizationLocalId() {
+      return [];
     },
     async upsertOrganizationFromServer(org: OrganizationDetailed) {
       this.upsertedOrganizations.push(org);

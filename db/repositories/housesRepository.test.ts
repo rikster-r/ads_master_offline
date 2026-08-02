@@ -178,6 +178,115 @@ describe('createHousesRepository', () => {
     );
   });
 
+  it('getAllSummaries includes local_id per row', async () => {
+    const db = createMockDb();
+    db.getAllAsync.mockResolvedValue([
+      {
+        local_id: 'local-1',
+        server_id: 100,
+        city: 'Москва',
+        street: 'ул. Ленина',
+        number: '5',
+        full_address: 'г. Москва, ул. Ленина, д. 5',
+        region: null,
+        area: null,
+        complex: null,
+        frame: null,
+        building: null,
+        count_entrance: null,
+        count_floor: null,
+        count_apartment: null,
+        square: null,
+        intercom_code: null,
+        key_location: null,
+        maintenance_from: '08:00',
+        maintenance_to: '17:00',
+        lat: '55.75',
+        long: '37.61',
+        organization_server_id: null,
+        organization_local_id: null,
+        address_type_id: 2,
+        commercial: 0,
+        note: null,
+        created_at: null,
+        server_updated_at: null,
+        deleted_at: null,
+      },
+    ]);
+    const repo = createHousesRepository(db);
+
+    const result = await repo.getAllSummaries();
+
+    expect(result[0].local_id).toBe('local-1');
+  });
+
+  it('getDetailByLocalId looks up by houses.local_id, not server_id', async () => {
+    const db = createMockDb();
+    db.getFirstAsync.mockResolvedValue({
+      local_id: 'local-1',
+      server_id: 100,
+      city: 'Москва',
+      street: 'ул. Ленина',
+      number: '5',
+      full_address: 'г. Москва, ул. Ленина, д. 5',
+      region: null,
+      area: null,
+      complex: null,
+      frame: null,
+      building: null,
+      count_entrance: null,
+      count_floor: null,
+      count_apartment: null,
+      square: null,
+      intercom_code: null,
+      key_location: null,
+      maintenance_from: '08:00',
+      maintenance_to: '17:00',
+      lat: '55.75',
+      long: '37.61',
+      organization_server_id: null,
+      organization_local_id: null,
+      address_type_id: 2,
+      commercial: 0,
+      note: null,
+      created_at: null,
+      server_updated_at: null,
+      deleted_at: null,
+      exist_time: null,
+      arrival_time: null,
+      barrier: 0,
+      basement: 0,
+      technical_floor: 0,
+      vru: null,
+      dhw: null,
+      cws: null,
+      heating_unit: null,
+      pump: null,
+    });
+    db.getAllAsync.mockResolvedValue([]);
+    const repo = createHousesRepository(db);
+
+    await repo.getDetailByLocalId('local-1');
+
+    expect(db.getFirstAsync).toHaveBeenCalledWith(
+      expect.stringContaining('houses.local_id = ?'),
+      ['local-1'],
+    );
+  });
+
+  it('getSummariesByOrganizationLocalId filters by houses.organization_local_id directly, no join needed', async () => {
+    const db = createMockDb();
+    db.getAllAsync.mockResolvedValue([]);
+    const repo = createHousesRepository(db);
+
+    await repo.getSummariesByOrganizationLocalId('org-local-1');
+
+    expect(db.getAllAsync).toHaveBeenCalledWith(
+      expect.stringContaining('houses.organization_local_id = ?'),
+      ['org-local-1'],
+    );
+  });
+
   it('upsertFromServer resolves organization_local_id and writes house + tariff + except times + files in one transaction', async () => {
     const db = createMockDb();
     db.getFirstAsync.mockImplementation((sql: string) => {

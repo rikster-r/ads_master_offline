@@ -29,11 +29,56 @@ export async function removeHouseCascade(db: SqlExecutor, houseLocalId: string):
 }
 
 export interface HousesRepository {
-  getAllSummaries(): Promise<House[]>;
-  getDetailByServerId(serverId: number): Promise<HouseDetailed | null>;
+  getAllSummaries(): Promise<(House & { local_id: string })[]>;
+  getDetailByServerId(
+    serverId: number,
+  ): Promise<(HouseDetailed & { local_id: string; organization_local_id: string | null }) | null>;
+  getDetailByLocalId(
+    localId: string,
+  ): Promise<(HouseDetailed & { local_id: string; organization_local_id: string | null }) | null>;
   getSummariesByOrganizationServerId(organizationServerId: number): Promise<House[]>;
+  getSummariesByOrganizationLocalId(
+    organizationLocalId: string,
+  ): Promise<(House & { local_id: string })[]>;
   upsertFromServer(house: HouseDetailed): Promise<void>;
   removeByServerId(serverId: number): Promise<void>;
+}
+
+// Shared by getDetailByServerId/getDetailByLocalId — both resolve a
+// HouseDetailRow by different WHERE clauses, then assemble the rest of a
+// HouseDetailed (tariff/except-times/files) identically from there.
+async function fetchHouseDetailFromRow(db: SqlExecutor, row: HouseDetailRow) {
+  const localId = row.local_id;
+
+  const tariffRow = (await db.getFirstAsync<HouseTariffRow>(
+    `
+      SELECT house_tariffs.*, organizations.server_id AS organization_server_id
+      FROM house_tariffs
+      LEFT JOIN organizations ON organizations.local_id = house_tariffs.organization_local_id
+      WHERE house_tariffs.house_local_id = ?;
+    `,
+    [localId],
+  )) ?? {
+    server_id: null,
+    branch_id: null,
+    organization_server_id: null,
+    date_maintenance_from: null,
+    date_maintenance_to: null,
+    rate: 0,
+    sum_rate: null,
+  };
+
+  const exceptTimes = await db.getAllAsync<ExceptServiceTimeRow>(
+    'SELECT server_id, day, time_from, time_to FROM except_service_times WHERE house_local_id = ?;',
+    [localId],
+  );
+
+  const files = await db.getAllAsync<HouseFileRow>(
+    'SELECT server_id, name, format, mime_type, size, url FROM house_files WHERE house_local_id = ?;',
+    [localId],
+  );
+
+  return mapHouseDetailRow(row, tariffRow, exceptTimes, files);
 }
 
 export function createHousesRepository(db: SqlExecutor): HousesRepository {
@@ -57,38 +102,24 @@ export function createHousesRepository(db: SqlExecutor): HousesRepository {
         [serverId],
       );
       if (!row) return null;
+      return fetchHouseDetailFromRow(db, row);
+    },
 
-      const localId = row.local_id;
-
-      const tariffRow = (await db.getFirstAsync<HouseTariffRow>(
-        `
-          SELECT house_tariffs.*, organizations.server_id AS organization_server_id
-          FROM house_tariffs
-          LEFT JOIN organizations ON organizations.local_id = house_tariffs.organization_local_id
-          WHERE house_tariffs.house_local_id = ?;
-        `,
-        [localId],
-      )) ?? {
-        server_id: null,
-        branch_id: null,
-        organization_server_id: null,
-        date_maintenance_from: null,
-        date_maintenance_to: null,
-        rate: 0,
-        sum_rate: null,
-      };
-
-      const exceptTimes = await db.getAllAsync<ExceptServiceTimeRow>(
-        'SELECT server_id, day, time_from, time_to FROM except_service_times WHERE house_local_id = ?;',
+    async getDetailByLocalId(localId: string) {
+      const row = await db.getFirstAsync<HouseDetailRow>(
+        `${LIST_SELECT} WHERE houses.local_id = ?;`,
         [localId],
       );
+      if (!row) return null;
+      return fetchHouseDetailFromRow(db, row);
+    },
 
-      const files = await db.getAllAsync<HouseFileRow>(
-        'SELECT server_id, name, format, mime_type, size, url FROM house_files WHERE house_local_id = ?;',
-        [localId],
+    async getSummariesByOrganizationLocalId(organizationLocalId: string) {
+      const rows = await db.getAllAsync<HouseListRow>(
+        `${LIST_SELECT} WHERE houses.organization_local_id = ?;`,
+        [organizationLocalId],
       );
-
-      return mapHouseDetailRow(row, tariffRow, exceptTimes, files);
+      return rows.map(mapHouseListRow);
     },
 
     async upsertFromServer(house: HouseDetailed) {

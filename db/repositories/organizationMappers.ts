@@ -33,8 +33,11 @@ function parsePhones(phonesJson: string): string[] {
   }
 }
 
-export function mapOrganizationRow(row: OrganizationRow): OrganizationDetailed {
+export function mapOrganizationRow(
+  row: OrganizationRow,
+): OrganizationDetailed & { local_id: string } {
   return {
+    local_id: row.local_id,
     id: row.server_id,
     name: row.name,
     full_name: row.full_name,
@@ -72,8 +75,9 @@ export function organizationToRow(
   };
 }
 
-export function mapEmployeeRow(row: EmployeeRow): Employee {
+export function mapEmployeeRow(row: EmployeeRow): Employee & { local_id: string } {
   return {
+    local_id: row.local_id,
     id: row.server_id,
     organization_id: row.organization_server_id as number,
     full_name: row.full_name,
