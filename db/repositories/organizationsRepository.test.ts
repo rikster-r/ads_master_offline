@@ -203,8 +203,26 @@ describe('createOrganizationsRepository', () => {
   it('exports removeOrganizationCascade usable outside a transaction wrapper', async () => {
     const db = createMockDb();
     await removeOrganizationCascade(db, 'org-local-id');
-    expect(db.runAsync).toHaveBeenCalledWith(
-      expect.stringContaining('DELETE FROM employees'),
+
+    expect(db.runAsync).toHaveBeenCalledTimes(4);
+    expect(db.runAsync).toHaveBeenNthCalledWith(
+      1,
+      'DELETE FROM employees WHERE organization_local_id = ?;',
+      ['org-local-id'],
+    );
+    expect(db.runAsync).toHaveBeenNthCalledWith(
+      2,
+      'UPDATE houses SET organization_local_id = NULL WHERE organization_local_id = ?;',
+      ['org-local-id'],
+    );
+    expect(db.runAsync).toHaveBeenNthCalledWith(
+      3,
+      'UPDATE house_tariffs SET organization_local_id = NULL WHERE organization_local_id = ?;',
+      ['org-local-id'],
+    );
+    expect(db.runAsync).toHaveBeenNthCalledWith(
+      4,
+      'DELETE FROM organizations WHERE local_id = ?;',
       ['org-local-id'],
     );
     expect(db.withTransactionAsync).not.toHaveBeenCalled();

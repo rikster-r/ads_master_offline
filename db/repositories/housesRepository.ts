@@ -16,6 +16,11 @@ const LIST_SELECT = `
   LEFT JOIN organizations ON organizations.local_id = houses.organization_local_id
 `;
 
+// Transaction-agnostic by design — the future local-delete path
+// (queueOperation) calls this from inside its own already-open transaction,
+// and expo-sqlite doesn't support nested transactions, so this function must
+// never open one itself. It's the caller's responsibility to wrap this in a
+// transaction when one isn't already open (removeByServerId below does so).
 export async function removeHouseCascade(db: SqlExecutor, houseLocalId: string): Promise<void> {
   await db.runAsync('DELETE FROM house_files WHERE house_local_id = ?;', [houseLocalId]);
   await db.runAsync('DELETE FROM except_service_times WHERE house_local_id = ?;', [houseLocalId]);
