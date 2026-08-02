@@ -140,6 +140,14 @@ const EditHouseOrganization = ({ setHasUnsavedChanges }: Props) => {
       return;
     }
 
+    if (!house?.id) {
+      Alert.alert(
+        'Недоступно',
+        'Сохранение данных организации недоступно, пока дом не синхронизирован с сервером.',
+      );
+      return;
+    }
+
     setIsSaving(true);
 
     try {
@@ -156,7 +164,7 @@ const EditHouseOrganization = ({ setHasUnsavedChanges }: Props) => {
       };
 
       const response = await fetch(
-        `${process.env.EXPO_PUBLIC_API_URL}/houses/${id}/organization`,
+        `${process.env.EXPO_PUBLIC_API_URL}/houses/${house.id}/organization`,
         {
           method: 'PUT',
           headers: {
@@ -182,7 +190,7 @@ const EditHouseOrganization = ({ setHasUnsavedChanges }: Props) => {
 
       try {
         const refreshDeps = await createLiveRefreshDeps(token as string);
-        await refreshHouseFromServer(refreshDeps, parseInt(id));
+        await refreshHouseFromServer(refreshDeps, house.id as number);
         if (organization?.id) {
           await refreshOrganizationFromServer(refreshDeps, organization.id);
         }
