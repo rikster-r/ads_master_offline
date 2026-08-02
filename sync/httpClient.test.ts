@@ -1,4 +1,4 @@
-import { apiGetJson } from './httpClient';
+import { apiGetJson, apiSendJson } from './httpClient';
 
 describe('apiGetJson', () => {
   const originalFetch = global.fetch;
@@ -40,5 +40,71 @@ describe('apiGetJson', () => {
     await expect(apiGetJson('https://api.test/houses', 'token123')).rejects.toThrow(
       /Сетевая ошибка/,
     );
+  });
+});
+
+describe('apiSendJson', () => {
+  const originalFetch = global.fetch;
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+  });
+
+  it('returns ok:true with parsed body on 2xx', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve({ id: 1 }),
+    }) as unknown as typeof fetch;
+
+    const result = await apiSendJson('POST', 'https://x/houses', 'token', { a: 1 });
+
+    expect(result).toEqual({ ok: true, data: { id: 1 } });
+  });
+
+  it('classifies 401 without throwing', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: false,
+      status: 401,
+    }) as unknown as typeof fetch;
+
+    const result = await apiSendJson('PUT', 'https://x/houses/1', 'token', {});
+
+    expect(result.ok).toBe(false);
+    expect((result as any).kind).toBe('401');
+  });
+
+  it('classifies 422 and captures the error body', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: false,
+      status: 422,
+      json: () => Promise.resolve({ errors: { name: ['required'] } }),
+    }) as unknown as typeof fetch;
+
+    const result = await apiSendJson('POST', 'https://x/houses', 'token', {});
+
+    expect(result.ok).toBe(false);
+    expect((result as any).kind).toBe('422');
+    expect((result as any).error).toContain('required');
+  });
+
+  it('classifies a thrown network error as kind: network', async () => {
+    global.fetch = jest.fn().mockRejectedValue(new TypeError('Network request failed'));
+
+    const result = await apiSendJson('DELETE', 'https://x/houses/1', 'token', undefined);
+
+    expect(result.ok).toBe(false);
+    expect((result as any).kind).toBe('network');
+  });
+
+  it('classifies other non-ok statuses (e.g. 500) as kind: network (treated as retryable)', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: false,
+      status: 500,
+    }) as unknown as typeof fetch;
+
+    const result = await apiSendJson('DELETE', 'https://x/houses/1', 'token', undefined);
+
+    expect((result as any).kind).toBe('network');
   });
 });
