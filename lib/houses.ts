@@ -56,3 +56,27 @@ export const getShortHouseAddress = (house: House | string) => {
   const cityPattern = new RegExp(`^г\\s*${house.city},\\s*`, 'i');
   return house.full_address.replace(cityPattern, '');
 };
+
+interface AddressParts {
+  city: string;
+  street: string;
+  number: string;
+  frame: string;
+  building: string;
+}
+
+// Shared display-address builder used both by HouseReviewStep (to show the
+// user what will be sent) and by app/houses/create.tsx's applyLocally (to
+// derive the locally-stored full_address for offline house creation, as a
+// best-effort approximation of the server's geocoding-derived value). Single
+// implementation so the two never drift apart — field order/labels here are
+// exactly what the user reviewed and confirmed before creating the house.
+export const buildFullAddress = (parts: AddressParts): string | null => {
+  const pieces: string[] = [];
+  if (parts.city) pieces.push(`г ${parts.city}`);
+  if (parts.street) pieces.push(`ул ${parts.street}`);
+  if (parts.number) pieces.push(`д ${parts.number}`);
+  if (parts.frame) pieces.push(`к ${parts.frame}`);
+  if (parts.building) pieces.push(`стр ${parts.building}`);
+  return pieces.length > 0 ? pieces.join(', ') : null;
+};

@@ -56,6 +56,27 @@ describe('createOrganizationsRepository', () => {
     );
   });
 
+  it('getLocalIdByServerId looks up local_id by organizations.server_id', async () => {
+    const db = createMockDb();
+    db.getFirstAsync.mockResolvedValue({ local_id: 'org-local-1' });
+    const repo = createOrganizationsRepository(db);
+
+    const result = await repo.getLocalIdByServerId(7);
+
+    expect(db.getFirstAsync).toHaveBeenCalledWith(
+      'SELECT local_id FROM organizations WHERE server_id = ?;',
+      [7],
+    );
+    expect(result).toBe('org-local-1');
+  });
+
+  it('getLocalIdByServerId returns null when no organization matches', async () => {
+    const db = createMockDb();
+    const repo = createOrganizationsRepository(db);
+
+    expect(await repo.getLocalIdByServerId(999)).toBeNull();
+  });
+
   it('getEmployeesByOrganizationServerId joins employees to organizations', async () => {
     const db = createMockDb();
     const repo = createOrganizationsRepository(db);

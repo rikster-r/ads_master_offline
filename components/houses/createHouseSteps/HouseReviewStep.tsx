@@ -4,6 +4,7 @@ import { View, StyleSheet } from 'react-native';
 import { GeistText } from '@/components/GeistText';
 import { FormSection } from '@/components/formComponents';
 import { Ionicons } from '@expo/vector-icons';
+import { buildFullAddress } from '@/lib/houses';
 
 interface Props {
   formData: any;
@@ -22,15 +23,14 @@ const HouseReviewStep = ({ formData, referenceData }: Props) => {
   };
 
   // Build full address
-  const buildAddress = () => {
-    const parts = [];
-    if (info.city) parts.push(`г ${info.city}`);
-    if (info.street) parts.push(`ул ${info.street}`);
-    if (info.number) parts.push(`д ${info.number}`);
-    if (info.frame) parts.push(`к ${info.frame}`);
-    if (info.building) parts.push(`стр ${info.building}`);
-    return parts.length > 0 ? parts.join(', ') : null;
-  };
+  const buildAddress = () =>
+    buildFullAddress({
+      city: info.city,
+      street: info.street,
+      number: info.number,
+      frame: info.frame,
+      building: info.building,
+    });
 
   // Format phone numbers
   const formatPhones = () => {

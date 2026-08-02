@@ -12,6 +12,7 @@ export interface OrganizationsRepository {
   getAllSummaries(): Promise<(Organization & { local_id: string })[]>;
   getDetailByServerId(serverId: number): Promise<(OrganizationDetailed & { local_id: string }) | null>;
   getDetailByLocalId(localId: string): Promise<(OrganizationDetailed & { local_id: string }) | null>;
+  getLocalIdByServerId(serverId: number): Promise<string | null>;
   getEmployeesByOrganizationServerId(organizationServerId: number): Promise<Employee[]>;
   getEmployeesByOrganizationLocalId(
     organizationLocalId: string,
@@ -84,6 +85,14 @@ export function createOrganizationsRepository(db: SqlExecutor): OrganizationsRep
         [localId],
       );
       return row ? mapOrganizationRow(row) : null;
+    },
+
+    async getLocalIdByServerId(serverId: number) {
+      const row = await db.getFirstAsync<{ local_id: string }>(
+        'SELECT local_id FROM organizations WHERE server_id = ?;',
+        [serverId],
+      );
+      return row?.local_id ?? null;
     },
 
     async getEmployeesByOrganizationServerId(organizationServerId: number) {

@@ -1,5 +1,5 @@
 // lib/houses.test.ts
-import { sortHouses } from './houses';
+import { sortHouses, buildFullAddress } from './houses';
 
 const sampleHouse: House = {
   id: 1,
@@ -40,5 +40,40 @@ describe('sortHouses', () => {
     ];
     const result = sortHouses(input);
     expect(result.map((h) => h.local_id)).toEqual(['a', 'b']);
+  });
+});
+
+describe('buildFullAddress', () => {
+  it('joins all provided parts in field order with their labels', () => {
+    const result = buildFullAddress({
+      city: 'Москва',
+      street: 'Ленина',
+      number: '5',
+      frame: '2',
+      building: '1',
+    });
+    expect(result).toBe('г Москва, ул Ленина, д 5, к 2, стр 1');
+  });
+
+  it('omits empty parts instead of leaving gaps', () => {
+    const result = buildFullAddress({
+      city: 'Москва',
+      street: 'Ленина',
+      number: '5',
+      frame: '',
+      building: '',
+    });
+    expect(result).toBe('г Москва, ул Ленина, д 5');
+  });
+
+  it('returns null when every part is empty', () => {
+    const result = buildFullAddress({
+      city: '',
+      street: '',
+      number: '',
+      frame: '',
+      building: '',
+    });
+    expect(result).toBeNull();
   });
 });

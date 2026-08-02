@@ -10,6 +10,8 @@ import { useUser } from '@/context/currentUser';
 import { fetcherWithToken } from '@/lib/fetcher';
 import { generateLocalId } from '@/lib/uuid';
 import { getDb } from '@/db/client';
+import { createOrganizationsRepository } from '@/db/repositories/organizationsRepository';
+import { buildFullAddress } from '@/lib/houses';
 import { queueOperation } from '@/sync/queueOperation';
 
 // Import step components (to be created)
@@ -399,11 +401,11 @@ const CreateHouseScreen = () => {
       // *selected* organization ourselves, keyed by the server_id the
       // dropdown gave us, and swap it into the payload before sending.
       const db = await getDb();
-      const orgRow = await db.getFirstAsync<{ local_id: string }>(
-        'SELECT local_id FROM organizations WHERE server_id = ?;',
-        [parseInt(formData.info.houseTariff.organization_id as string, 10)],
+      const organizationLocalId = await createOrganizationsRepository(
+        db,
+      ).getLocalIdByServerId(
+        parseInt(formData.info.houseTariff.organization_id as string, 10),
       );
-      const organizationLocalId = orgRow?.local_id ?? null;
 
       // organization_id is required by this screen's own step-1 (case 1 in
       // validateCurrentStep) client validation, so organizationLocalId
@@ -431,23 +433,27 @@ const CreateHouseScreen = () => {
 
       // Best-effort local approximation of what the server computes for
       // full_address (geocoding-derived — this client has no way to
-      // reproduce it), mirroring HouseReviewStep's buildAddress display
-      // logic. lat/long have no local equivalent at all (no on-device
-      // geocoding), so they're stored as empty strings. This is a known,
-      // accepted gap for now — same shape as the employees-reassignment gap
-      // documented in EditOrganization.tsx (Task 18): there's no
-      // pull-refresh yet in this plan to correct these fields once the
-      // create syncs, so the real values only reach this device once that
-      // capability exists.
-      const addressParts: string[] = [];
-      if (formData.info.city) addressParts.push(`г ${formData.info.city}`);
-      if (formData.info.street)
-        addressParts.push(`ул ${formData.info.street}`);
-      if (formData.info.number) addressParts.push(`д ${formData.info.number}`);
-      if (formData.info.frame) addressParts.push(`к ${formData.info.frame}`);
-      if (formData.info.building)
-        addressParts.push(`стр ${formData.info.building}`);
-      const fullAddress = addressParts.join(', ');
+      // reproduce it), built with the same buildFullAddress helper (lib/
+      // houses.ts) that HouseReviewStep uses for its display, so the two can
+      // never drift apart. lat/long have no local equivalent at all (no
+      // on-device geocoding), so they're stored as empty strings. This is a
+      // known, accepted gap for now — same shape as the
+      // employees-reassignment gap documented in EditOrganization.tsx (Task
+      // 18): there's no pull-refresh yet in this plan to correct these
+      // fields once the create syncs, so the real values only reach this
+      // device once that capability exists.
+      // houses.full_address is NOT NULL (db/migrations/001_initial.ts), so
+      // the null buildFullAddress returns for an all-empty address (used by
+      // HouseReviewStep's display, where null means "show the empty-value
+      // icon") is coerced to '' here to satisfy that constraint.
+      const fullAddress =
+        buildFullAddress({
+          city: formData.info.city,
+          street: formData.info.street,
+          number: formData.info.number,
+          frame: formData.info.frame,
+          building: formData.info.building,
+        }) ?? '';
 
       await queueOperation({
         primaryEntity: { type: 'house', localId: houseLocalId },

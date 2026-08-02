@@ -48,6 +48,9 @@ function createFakeOrganizationsRepository(): OrganizationsRepository & {
     async getDetailByLocalId() {
       return null;
     },
+    async getLocalIdByServerId() {
+      return null;
+    },
     async getEmployeesByOrganizationServerId(organizationServerId: number) {
       return this.employeesByOrg[organizationServerId] ?? [];
     },
