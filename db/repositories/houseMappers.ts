@@ -158,9 +158,10 @@ export function mapHouseDetailRow(
 export function houseDetailToRow(
   house: HouseDetailed,
   organizationLocalId: string | null,
+  existingLocalId?: string | null,
 ): Record<string, unknown> {
   return {
-    local_id: `srv:${house.id}`,
+    local_id: existingLocalId ?? `srv:${house.id}`,
     server_id: house.id,
     city: house.city,
     street: house.street,

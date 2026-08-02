@@ -120,7 +120,15 @@ describe('createHousesRepository', () => {
 
   it('upsertFromServer resolves organization_local_id and writes house + tariff + except times + files in one transaction', async () => {
     const db = createMockDb();
-    db.getFirstAsync.mockResolvedValue({ local_id: 'srv:7' });
+    db.getFirstAsync.mockImplementation((sql: string) => {
+      if (sql.includes('FROM houses WHERE server_id')) {
+        return Promise.resolve(null); // no existing local row — falls back to srv:<id>, preserving this test's original scenario and its 'srv:100' assertions
+      }
+      if (sql.includes('FROM organizations WHERE server_id')) {
+        return Promise.resolve({ local_id: 'srv:7' });
+      }
+      return Promise.resolve(null);
+    });
     const repo = createHousesRepository(db);
 
     const apiHouse = {
@@ -186,6 +194,58 @@ describe('createHousesRepository', () => {
     );
     expect(deleteIndex).toBeGreaterThanOrEqual(0);
     expect(insertIndex).toBeGreaterThan(deleteIndex);
+  });
+
+  it('reuses an existing offline-created local_id instead of switching to srv:<id>, and uses it for house_tariffs/except_service_times/house_files too', async () => {
+    const db = createMockDb();
+    db.getFirstAsync.mockImplementation((sql: string) => {
+      if (sql.includes('FROM houses WHERE server_id')) {
+        return Promise.resolve({ local_id: 'local-uuid-999' });
+      }
+      return Promise.resolve(null);
+    });
+    const repo = createHousesRepository(db);
+
+    const apiHouse = {
+      id: 100,
+      organization_id: 7,
+      execpt_service_times: [{ id: 1, day: 1, time_from: '12:00', time_to: '13:00' }],
+      house_tariff: {
+        id: 55,
+        house_id: 100,
+        branch_id: '3',
+        organization_id: '7',
+        date_maintenance_from: '2026-01-01',
+        date_maintenance_to: '2026-12-31',
+        rate: true,
+        sum_rate: '150.00',
+      },
+      files: [
+        {
+          id: 900,
+          name: 'фасад.jpg',
+          format: 'jpg',
+          mime_type: 'image/jpeg',
+          size: 2048,
+          file: 'https://ads.demolongcat.ru/files/900',
+        },
+      ],
+    } as HouseDetailed;
+
+    await repo.upsertFromServer(apiHouse);
+
+    const houseInsert = db.runAsync.mock.calls.find(([sql]) =>
+      sql.startsWith('INSERT OR REPLACE INTO houses'),
+    );
+    expect(houseInsert).toBeDefined();
+    expect(houseInsert![1]).toContain('local-uuid-999');
+    expect(houseInsert![1]).not.toContain(`srv:${apiHouse.id}`);
+
+    const tariffInsert = db.runAsync.mock.calls.find(([sql]) =>
+      sql.startsWith('INSERT OR REPLACE INTO house_tariffs'),
+    );
+    expect(tariffInsert).toBeDefined();
+    expect(tariffInsert![1][0]).toBe('local-uuid-999');
   });
 
   it('upsertFromServer resolves organization_local_id to null and does not throw when the organization is not found locally', async () => {

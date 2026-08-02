@@ -80,7 +80,11 @@ export function createHousesRepository(db: SqlExecutor): HousesRepository {
     },
 
     async upsertFromServer(house: HouseDetailed) {
-      const localId = `srv:${house.id}`;
+      const existingRow = await db.getFirstAsync<{ local_id: string }>(
+        'SELECT local_id FROM houses WHERE server_id = ?;',
+        [house.id],
+      );
+      const localId = existingRow?.local_id ?? `srv:${house.id}`;
 
       const organizationRow = house.organization_id
         ? await db.getFirstAsync<{ local_id: string }>(
@@ -90,7 +94,7 @@ export function createHousesRepository(db: SqlExecutor): HousesRepository {
         : null;
       const organizationLocalId = organizationRow?.local_id ?? null;
 
-      const row = houseDetailToRow(house, organizationLocalId);
+      const row = houseDetailToRow(house, organizationLocalId, localId);
       const houseColumns = Object.keys(row);
 
       await db.withTransactionAsync(async () => {

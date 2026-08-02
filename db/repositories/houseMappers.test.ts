@@ -223,4 +223,67 @@ describe('houseDetailToRow', () => {
     const row = houseDetailToRow(apiHouse, null);
     expect(row.organization_local_id).toBeNull();
   });
+
+  it('uses the provided existingLocalId instead of computing srv:<id>', () => {
+    const apiHouse: HouseDetailed = {
+      id: 100,
+      city: 'Москва',
+      street: 'ул. Ленина',
+      number: '5',
+      full_address: 'г. Москва, ул. Ленина, д. 5',
+      region: null,
+      area: null,
+      complex: null,
+      frame: null,
+      building: null,
+      count_entrance: 3,
+      count_floor: 9,
+      count_apartment: 120,
+      square: '799.30',
+      intercom_code: null,
+      key_location: null,
+      maintenance_from: '08:00',
+      maintenance_to: '17:00',
+      lat: '55.75',
+      long: '37.61',
+      organization_id: 7,
+      address_type_id: 2,
+      commercial: false,
+      note: null,
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-02T00:00:00Z',
+      deleted_at: null,
+      files: [],
+      exist_time: '01.01.2026 08:00',
+      arrival_time: '01.01.2026 09:00',
+      execpt_service_times: [],
+      house_tariff: {
+        id: 55,
+        house_id: 100,
+        branch_id: '3',
+        organization_id: '7',
+        date_maintenance_from: '2026-01-01',
+        date_maintenance_to: '2026-12-31',
+        rate: true,
+        sum_rate: '150.00',
+      },
+      barrier: true,
+      basement: false,
+      technical_floor: true,
+      vru: 'подвал',
+      dhw: null,
+      cws: null,
+      heating_unit: null,
+      pump: null,
+    };
+
+    const row = houseDetailToRow(apiHouse, null, 'local-uuid-123');
+    expect(row.local_id).toBe('local-uuid-123');
+  });
+
+  it('falls back to srv:<id> when no existingLocalId is given', () => {
+    const apiHouse = { id: 100 } as HouseDetailed;
+    const row = houseDetailToRow(apiHouse, null);
+    expect(row.local_id).toBe('srv:100');
+  });
 });
