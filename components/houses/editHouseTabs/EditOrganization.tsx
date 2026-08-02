@@ -18,17 +18,11 @@ import {
 import { GeistText } from '@/components/GeistText';
 import { useHouseDetails } from '@/hooks/useHouseDetails';
 import { useOrganizationDetails } from '@/hooks/useOrganizationDetails';
-import { useUser } from '@/context/currentUser';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useDeduplicatedSchedules } from '@/hooks/useDeduplicatedSchedules';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
-import { formatErrors } from '@/lib/errors';
-import {
-  createLiveRefreshDeps,
-  refreshHouseFromServer,
-  refreshOrganizationFromServer,
-} from '@/sync/refreshEntity';
+import { queueOperation } from '@/sync/queueOperation';
 
 interface HouseOrganizationFormData {
   address: string;
@@ -45,7 +39,6 @@ type Props = {
 const EditHouseOrganization = ({ setHasUnsavedChanges }: Props) => {
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { token } = useUser();
   const { house, isLoading: houseLoading } = useHouseDetails(id);
   const insets = useSafeAreaInsets();
 
@@ -140,63 +133,42 @@ const EditHouseOrganization = ({ setHasUnsavedChanges }: Props) => {
       return;
     }
 
-    if (!house?.id) {
-      Alert.alert(
-        'Недоступно',
-        'Сохранение данных организации недоступно, пока дом не синхронизирован с сервером.',
-      );
-      return;
-    }
-
     setIsSaving(true);
 
     try {
-      const payload = {
-        organization: {
-          address: formData.address || null,
-          phones: validPhones,
-          schedule_id: parseInt(formData.schedule_id),
-          employees:
-            formData.employees.length > 0
-              ? formData.employees.map((id) => parseInt(id))
-              : null,
-        },
-      };
+      if (!house || !organization) throw new Error('Дом или организация не загружены');
 
-      const response = await fetch(
-        `${process.env.EXPO_PUBLIC_API_URL}/houses/${house.id}/organization`,
-        {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
+      const employeeLocalIds = formData.employees; // local_id strings, per the multi-select fix in this file's MultiSelectField options
+
+      await queueOperation({
+        primaryEntity: { type: 'organization', localId: organization.local_id },
+        affectedEntities: [
+          { type: 'house', localId: house.local_id },
+          { type: 'organization', localId: organization.local_id },
+          ...employeeLocalIds.map((localId) => ({ type: 'employee' as const, localId })),
+        ],
+        method: 'PUT',
+        endpointTemplate: `/houses/${house.local_id}/organization`,
+        body: {
+          organization: {
+            address: formData.address || null,
+            phones: validPhones,
+            schedule_id: parseInt(formData.schedule_id),
+            employees: employeeLocalIds.length > 0 ? employeeLocalIds : null,
           },
-          body: JSON.stringify(payload),
         },
-      );
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        if (response.status === 422 && data.errors) {
-          const formattedErrors = formatErrors(data.errors);
-          setErrors(formattedErrors.organization);
-          Alert.alert('Ошибка валидации', 'Проверьте введенные данные');
-        } else {
-          throw new Error(data.message || 'Ошибка при сохранении');
-        }
-        return;
-      }
-
-      try {
-        const refreshDeps = await createLiveRefreshDeps(token as string);
-        await refreshHouseFromServer(refreshDeps, house.id as number);
-        if (organization?.id) {
-          await refreshOrganizationFromServer(refreshDeps, organization.id);
-        }
-      } catch (refreshError) {
-        console.error('Failed to refresh local cache:', refreshError);
-      }
+        applyLocally: async (db) => {
+          await db.runAsync(
+            'UPDATE organizations SET address = ?, phones_json = ?, schedule_id = ?, dirty = 1 WHERE local_id = ?;',
+            [
+              formData.address || null,
+              JSON.stringify(validPhones),
+              parseInt(formData.schedule_id),
+              organization.local_id,
+            ],
+          );
+        },
+      });
 
       Alert.alert('Успешно', 'Данные организации обновлены', [
         {
@@ -322,7 +294,7 @@ const EditHouseOrganization = ({ setHasUnsavedChanges }: Props) => {
             <MultiSelectField
               options={employees.map((e) => ({
                 label: e.full_name,
-                value: e.id.toString(),
+                value: e.local_id,
               }))}
               selectedValues={formData.employees}
               onValueChange={(vals) => updateField('employees', vals)}
