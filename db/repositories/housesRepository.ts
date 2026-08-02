@@ -46,7 +46,7 @@ export function createHousesRepository(db: SqlExecutor): HousesRepository {
       );
       if (!row) return null;
 
-      const localId = `srv:${serverId}`;
+      const localId = row.local_id;
 
       const tariffRow = (await db.getFirstAsync<HouseTariffRow>(
         `

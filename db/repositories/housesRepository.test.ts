@@ -106,6 +106,66 @@ describe('createHousesRepository', () => {
     expect(result?.files).toEqual([]);
   });
 
+  it('finds house_tariffs/except_service_times/house_files for a house whose local_id is not srv:<server_id>', async () => {
+    const db = createMockDb();
+    db.getFirstAsync.mockImplementation((sql: string) => {
+      // Deliberately narrow: only 'FROM houses' matches the initial house-row
+      // lookup. The house_tariffs query below also contains 'LEFT JOIN
+      // organizations' but not 'FROM houses' — a predicate combining both with
+      // OR would wrongly hand the house-shaped stub back for that call too.
+      if (sql.includes('FROM houses')) {
+        return Promise.resolve({
+          local_id: 'local-uuid-999',
+          server_id: 100,
+          city: 'Москва',
+          street: 'ул. Ленина',
+          number: '5',
+          full_address: 'г. Москва, ул. Ленина, д. 5',
+          region: null,
+          area: null,
+          complex: null,
+          frame: null,
+          building: null,
+          count_entrance: null,
+          count_floor: null,
+          count_apartment: null,
+          square: null,
+          intercom_code: null,
+          key_location: null,
+          maintenance_from: '08:00',
+          maintenance_to: '17:00',
+          lat: '55.75',
+          long: '37.61',
+          organization_server_id: null,
+          address_type_id: 2,
+          commercial: 0,
+          note: null,
+          created_at: null,
+          server_updated_at: null,
+          deleted_at: null,
+          exist_time: null,
+          arrival_time: null,
+          barrier: null,
+          basement: null,
+          technical_floor: null,
+          vru: null,
+          dhw: null,
+          cws: null,
+          heating_unit: null,
+          pump: null,
+        });
+      }
+      return Promise.resolve(null);
+    });
+    db.getAllAsync.mockResolvedValue([]);
+    const repo = createHousesRepository(db);
+
+    await repo.getDetailByServerId(100);
+
+    const tariffCall = db.getFirstAsync.mock.calls.find(([sql]) => sql.includes('house_tariffs'));
+    expect(tariffCall![1]).toEqual(['local-uuid-999']);
+  });
+
   it('getSummariesByOrganizationServerId filters by the organization', async () => {
     const db = createMockDb();
     const repo = createHousesRepository(db);
