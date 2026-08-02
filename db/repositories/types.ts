@@ -19,3 +19,14 @@ export interface LookupRepository<T> {
   getAll(): Promise<T[]>;
   replaceAll(items: T[]): Promise<void>;
 }
+
+// Общий формат ссылки на сущность, используемый и при постановке операции в
+// очередь (sync/queueOperation.ts), и при её обработке (sync/pushQueue.ts).
+// Один тип на двоих гарантирует, что JSON-форма affected_entities не
+// разъедется между кодом, который её пишет, и кодом, который её читает.
+export type EntityType = 'house' | 'organization' | 'employee';
+
+export interface EntityRef {
+  type: EntityType;
+  localId: string;
+}
