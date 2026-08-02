@@ -42,7 +42,7 @@ export function useNetworkSync(): void {
     });
 
     setPushQueueFailureListener((message) => {
-      Alert.alert('Не удалось сохранить изменения', message);
+      Alert.alert('Ошибка синхронизации', message);
     });
 
     return () => {

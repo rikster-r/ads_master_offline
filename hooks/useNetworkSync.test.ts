@@ -177,6 +177,6 @@ describe('useNetworkSync', () => {
 
     registeredListener('boom');
 
-    expect(alertSpy).toHaveBeenCalledWith('Не удалось сохранить изменения', 'boom');
+    expect(alertSpy).toHaveBeenCalledWith('Ошибка синхронизации', 'boom');
   });
 });
