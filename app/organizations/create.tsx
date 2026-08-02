@@ -17,11 +17,8 @@ import { useUser } from '@/context/currentUser';
 import useSWRNative from '@nandorojo/swr-react-native';
 import { fetcherWithToken } from '@/lib/fetcher';
 import { useDeduplicatedSchedules } from '@/hooks/useDeduplicatedSchedules';
-import { formatErrors } from '@/lib/errors';
-import {
-  createLiveRefreshDeps,
-  refreshAllOrganizationsFromServer,
-} from '@/sync/refreshEntity';
+import { generateLocalId } from '@/lib/uuid';
+import { queueOperation } from '@/sync/queueOperation';
 
 interface FormErrors {
   [key: string]: any;
@@ -154,6 +151,8 @@ const CreateOrganizationScreen = () => {
 
     setIsCreating(true);
     try {
+      const organizationLocalId = generateLocalId();
+
       const payload: any = {
         ...formData,
         phones: filledPhones,
@@ -161,44 +160,55 @@ const CreateOrganizationScreen = () => {
         branch_id: parseInt(formData.branch_id),
       };
 
-      const response = await fetch(
-        `${process.env.EXPO_PUBLIC_API_URL}/organizations`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify(payload),
+      // No cross-entity references in this payload (unlike Task 19's house
+      // creation, which has to resolve a local_id for its organization
+      // dropdown) — organizations don't reference another entity at
+      // creation time, so the payload built above is sent as-is.
+      await queueOperation({
+        primaryEntity: { type: 'organization', localId: organizationLocalId },
+        affectedEntities: [
+          { type: 'organization', localId: organizationLocalId },
+        ],
+        method: 'POST',
+        endpointTemplate: '/organizations',
+        body: payload,
+        applyLocally: async (db) => {
+          // Column set mirrors organizationToRow (db/repositories/
+          // organizationMappers.ts) wherever a server-shaped equivalent
+          // exists, built directly from formData/payload instead —
+          // organizationToRow itself can't be used here since it expects a
+          // full server-shaped OrganizationDetailed, which doesn't exist yet
+          // at creation time.
+          const organizationRow: Record<string, unknown> = {
+            local_id: organizationLocalId,
+            server_id: null,
+            name: formData.name,
+            full_name: formData.full_name.trim() || null,
+            address: formData.address.trim() || null,
+            phones_json: JSON.stringify(filledPhones),
+            schedule_id: payload.schedule_id,
+            time_from: formData.time_from,
+            time_end: formData.time_end,
+            start_cooperation: formData.start_cooperation,
+            end_cooperation: formData.end_cooperation.trim() || null,
+            branch_id: payload.branch_id,
+            note: formData.note.trim() || null,
+            dirty: 1,
+          };
+          const organizationColumns = Object.keys(organizationRow);
+
+          await db.runAsync(
+            `INSERT INTO organizations (${organizationColumns.join(', ')}) VALUES (${organizationColumns.map(() => '?').join(', ')});`,
+            organizationColumns.map((c) => organizationRow[c]),
+          );
         },
-      );
-
-      if (!response.ok) {
-        if (response.status === 422) {
-          const errorData = await response.json();
-          if (errorData.errors) {
-            const formattedErrors: FormErrors = formatErrors(errorData.errors);
-            setErrors(formattedErrors);
-
-            throw new Error('Validation error');
-          }
-        }
-        throw new Error('Не удалось создать организацию');
-      }
-
-      try {
-        const refreshDeps = await createLiveRefreshDeps(token as string);
-        await refreshAllOrganizationsFromServer(refreshDeps);
-      } catch (refreshError) {
-        console.error('Failed to refresh local cache:', refreshError);
-      }
+      });
 
       resetForm();
       router.back();
-    } catch (err: any) {
-      if (err.message !== 'Validation error') {
-        Alert.alert('Ошибка', 'Произошла ошибка при создании дома');
-      }
+    } catch (err) {
+      console.error('Error creating organization:', err);
+      Alert.alert('Ошибка', 'Произошла ошибка при создании организации');
     } finally {
       setIsCreating(false);
     }
