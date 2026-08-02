@@ -1,5 +1,5 @@
 // db/repositories/organizationsRepository.test.ts
-import { createOrganizationsRepository } from './organizationsRepository';
+import { createOrganizationsRepository, removeOrganizationCascade } from './organizationsRepository';
 import type { SqlExecutor } from './types';
 
 function createMockDb(): jest.Mocked<SqlExecutor> {
@@ -198,5 +198,15 @@ describe('createOrganizationsRepository', () => {
 
     expect(db.withTransactionAsync).not.toHaveBeenCalled();
     expect(db.runAsync).not.toHaveBeenCalled();
+  });
+
+  it('exports removeOrganizationCascade usable outside a transaction wrapper', async () => {
+    const db = createMockDb();
+    await removeOrganizationCascade(db, 'org-local-id');
+    expect(db.runAsync).toHaveBeenCalledWith(
+      expect.stringContaining('DELETE FROM employees'),
+      ['org-local-id'],
+    );
+    expect(db.withTransactionAsync).not.toHaveBeenCalled();
   });
 });

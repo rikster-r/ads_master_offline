@@ -21,6 +21,35 @@ export interface OrganizationsRepository {
   removeByServerId(serverId: number): Promise<void>;
 }
 
+// Extracted so callers that already hold an open transaction (e.g. the
+// offline write queue's queueOperation, see Chunk 4) can run this cascade
+// without nesting a second withTransactionAsync inside their own. Mirrors
+// removeHouseCascade (Task 3) — see its comment for why db.withTransactionAsync
+// isn't called here: it's the caller's responsibility to wrap this in a
+// transaction when one isn't already open (removeByServerId below does so).
+export async function removeOrganizationCascade(
+  db: SqlExecutor,
+  organizationLocalId: string,
+): Promise<void> {
+  // employees.organization_local_id is NOT NULL, so employees referencing
+  // this organization must be deleted before the organization row itself
+  // (otherwise deleting the organization would leave a dangling FK).
+  // houses.organization_local_id / house_tariffs.organization_local_id are
+  // nullable, so those rows are kept and just detached from the org.
+  await db.runAsync('DELETE FROM employees WHERE organization_local_id = ?;', [
+    organizationLocalId,
+  ]);
+  await db.runAsync(
+    'UPDATE houses SET organization_local_id = NULL WHERE organization_local_id = ?;',
+    [organizationLocalId],
+  );
+  await db.runAsync(
+    'UPDATE house_tariffs SET organization_local_id = NULL WHERE organization_local_id = ?;',
+    [organizationLocalId],
+  );
+  await db.runAsync('DELETE FROM organizations WHERE local_id = ?;', [organizationLocalId]);
+}
+
 export function createOrganizationsRepository(db: SqlExecutor): OrganizationsRepository {
   return {
     async getAllSummaries() {
@@ -115,31 +144,8 @@ export function createOrganizationsRepository(db: SqlExecutor): OrganizationsRep
         [serverId],
       );
       if (!orgRow) return;
-      const organizationLocalId = orgRow.local_id;
-
-      // employees.organization_local_id — NOT NULL FK на organizations(local_id),
-      // а PRAGMA foreign_keys = ON проверяет её сразу при каждом стейтменте
-      // транзакции, а не только в конце — поэтому сотрудников удаляем первыми,
-      // до того как строка организации перестанет существовать. houses и
-      // house_tariffs, наоборот, ссылаются на организацию через nullable FK
-      // (как и в housesRepository.upsertFromServer при отсутствующей
-      // организации), поэтому дом/тариф не удаляются, а просто отвязываются —
-      // они продолжают существовать независимо от организации.
       await db.withTransactionAsync(async () => {
-        await db.runAsync('DELETE FROM employees WHERE organization_local_id = ?;', [
-          organizationLocalId,
-        ]);
-        await db.runAsync(
-          'UPDATE houses SET organization_local_id = NULL WHERE organization_local_id = ?;',
-          [organizationLocalId],
-        );
-        await db.runAsync(
-          'UPDATE house_tariffs SET organization_local_id = NULL WHERE organization_local_id = ?;',
-          [organizationLocalId],
-        );
-        await db.runAsync('DELETE FROM organizations WHERE local_id = ?;', [
-          organizationLocalId,
-        ]);
+        await removeOrganizationCascade(db, orgRow.local_id);
       });
     },
   };
