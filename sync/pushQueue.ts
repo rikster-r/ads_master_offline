@@ -1,7 +1,240 @@
-// STUB — real FIFO/local_id-substitution/blocking logic is implemented in a
-// later task. This file exists only so sync/queueOperation.ts (Task 14) has
-// something to import and call; queueOperation's own tests mock/spy on
-// pushQueue directly, so this stub's behavior is never exercised by them.
+import { getDb } from '@/db/client';
+import type { SqlExecutor, EntityType, EntityRef } from '@/db/repositories/types';
+import { apiPostJson, apiPutJson, apiDeleteJson, type ApiSendResult } from './httpClient';
+import * as SecureStore from 'expo-secure-store';
+
+interface PendingOperationRow {
+  id: number;
+  method: 'POST' | 'PUT' | 'DELETE';
+  endpoint_template: string;
+  body_json: string;
+  created_at: string;
+  status: string;
+  retry_count: number;
+  last_error: string | null;
+  primary_entity_type: EntityType;
+  primary_entity_local_id: string;
+  affected_entities: string;
+}
+
+const ENTITY_TABLE: Record<EntityType, string> = {
+  house: 'houses',
+  organization: 'organizations',
+  employee: 'employees',
+};
+
+type FailureListener = (message: string) => void;
+let failureListener: FailureListener | null = null;
+export function setPushQueueFailureListener(listener: FailureListener | null): void {
+  failureListener = listener;
+}
+
+let isRunning = false;
+
+// Single-flight: expo-sqlite/этот процесс всегда один, персистентный лок не
+// нужен — простой module-level флаг достаточен (см. спеку, "Single-flight").
 export async function pushQueue(): Promise<void> {
-  // TODO: implemented in a later task.
+  if (isRunning) return;
+  isRunning = true;
+  try {
+    await runPass();
+  } finally {
+    isRunning = false;
+  }
+}
+
+async function resolveServerId(
+  db: SqlExecutor,
+  entityType: EntityType,
+  localId: string,
+  resolvedThisPass: Map<string, number>,
+): Promise<number | null> {
+  const key = `${entityType}:${localId}`;
+  if (resolvedThisPass.has(key)) return resolvedThisPass.get(key)!;
+
+  const table = ENTITY_TABLE[entityType];
+  const row = await db.getFirstAsync<{ server_id: number | null }>(
+    `SELECT server_id FROM ${table} WHERE local_id = ?;`,
+    [localId],
+  );
+  if (row?.server_id != null) {
+    resolvedThisPass.set(key, row.server_id);
+    return row.server_id;
+  }
+  return null;
+}
+
+async function isBlockedByFailedCreate(
+  db: SqlExecutor,
+  entityType: EntityType,
+  localId: string,
+  resolvedThisPass: Map<string, number>,
+): Promise<boolean> {
+  const resolved = await resolveServerId(db, entityType, localId, resolvedThisPass);
+  if (resolved !== null) return false;
+
+  // Не резолвится — либо create ещё pending (нормально, попробуем в
+  // следующий раз без пометки failed), либо create уже провалился (тогда
+  // блокируем явно).
+  const createOp = await db.getFirstAsync<{ status: string }>(
+    `SELECT status FROM pending_operations
+     WHERE method = 'POST' AND primary_entity_type = ? AND primary_entity_local_id = ?
+     ORDER BY created_at DESC LIMIT 1;`,
+    [entityType, localId],
+  );
+  return createOp?.status === 'failed';
+}
+
+function substitute(text: string, localId: string, serverId: number, quoted: boolean): string {
+  const needle = quoted ? `"${localId}"` : localId;
+  return text.split(needle).join(String(serverId));
+}
+
+async function runPass(): Promise<void> {
+  const db = await getDb();
+  const token = await SecureStore.getItemAsync('authToken');
+  if (!token) return;
+  const apiUrl = process.env.EXPO_PUBLIC_API_URL as string;
+
+  const ops = await db.getAllAsync<PendingOperationRow>(
+    `SELECT * FROM pending_operations WHERE status = 'pending' ORDER BY created_at ASC;`,
+    [],
+  );
+
+  const resolvedThisPass = new Map<string, number>();
+
+  for (const op of ops) {
+    const affected = JSON.parse(op.affected_entities) as EntityRef[];
+
+    // Резолв (и, соответственно, блокировка по проваленному create) primary
+    // требуется ВСЕГДА, кроме операций create (POST) — не через сканирование
+    // текста для primary. Причина: у составных операций primary не обязан
+    // быть адресуемой сущностью в URL/теле — например, EditOrganization.tsx
+    // (Task 18) шлёт PUT /houses/{id}/organization с primaryEntity =
+    // организация, но ни endpoint_template (адресует дом), ни body
+    // (address/phones/schedule_id/employees, без id самой организации) нигде
+    // не содержат текстом local_id организации. Если резолвить primary
+    // только по факту вхождения текста, такая операция никогда не будет
+    // проверена на блокировку — проваленный create организации не остановит
+    // отправку PUT, который неизбежно упадёт на сервере (сущность не
+    // найдена), и поскольку non-2xx/401/422 ответы (Task 13) классифицируются
+    // как 'network' (прерывает весь проход, не помечает failed), эта
+    // операция зависнет в голове очереди навсегда, блокируя вообще все
+    // последующие операции.
+    //
+    // Для create (POST) собственный local_id primary исключается
+    // безусловно — это создаваемая сущность, у которой server_id по
+    // определению ещё нет, и в теле/URL её собственного запроса на создание
+    // её же local_id никогда не упоминается (сервер сам присвоит id).
+    // Требовать резолва primary для create заблокировало бы его самого себя
+    // навечно ещё до первой отправки.
+    //
+    // Прочие ссылки (affected_entities) по-прежнему требуют резолва только
+    // если их local_id реально встречается текстом в endpoint_template/
+    // body_json этой операции — они не обязаны быть primary, чтобы иметь
+    // значение (пример: house/employee ссылки в том же составном PUT выше).
+    const nonPrimaryReferencedRefs = affected.filter(
+      (ref) => op.endpoint_template.includes(ref.localId) || op.body_json.includes(ref.localId),
+    );
+    const referencedRefs: EntityRef[] =
+      op.method === 'POST'
+        ? nonPrimaryReferencedRefs
+        : [
+            { type: op.primary_entity_type, localId: op.primary_entity_local_id },
+            ...nonPrimaryReferencedRefs,
+          ];
+
+    let blocked = false;
+    for (const ref of referencedRefs) {
+      if (await isBlockedByFailedCreate(db, ref.type, ref.localId, resolvedThisPass)) {
+        blocked = true;
+        break;
+      }
+    }
+    if (blocked) {
+      await db.runAsync(
+        `UPDATE pending_operations SET status = 'failed', last_error = ? WHERE id = ?;`,
+        ['blocked: parent create failed', op.id],
+      );
+      continue;
+    }
+
+    // Если хотя бы одна ссылка ещё не резолвится (create ещё pending, не
+    // failed) — пропускаем эту операцию в этом проходе, но не помечаем
+    // failed. FIFO-порядок гарантирует, что при обычном ходе событий create
+    // уже был обработан раньше в этом же цикле (см. resolvedThisPass) — сюда
+    // попадаем только если create ещё не дошёл до сервера (например,
+    // предыдущая операция в очереди сама прервала проход по 401/сети).
+    let allResolved = true;
+    const resolutions: { localId: string; serverId: number }[] = [];
+    for (const ref of referencedRefs) {
+      const serverId = await resolveServerId(db, ref.type, ref.localId, resolvedThisPass);
+      if (serverId === null) {
+        allResolved = false;
+        break;
+      }
+      resolutions.push({ localId: ref.localId, serverId });
+    }
+    if (!allResolved) continue;
+
+    let endpoint = op.endpoint_template;
+    let body = op.body_json;
+    for (const { localId, serverId } of resolutions) {
+      endpoint = substitute(endpoint, localId, serverId, false);
+      body = substitute(body, localId, serverId, true);
+    }
+
+    const url = `${apiUrl}${endpoint}`;
+    const parsedBody = op.method === 'DELETE' ? undefined : JSON.parse(body);
+
+    const result: ApiSendResult<{ id?: number }> =
+      op.method === 'POST'
+        ? await apiPostJson(url, token, parsedBody)
+        : op.method === 'PUT'
+          ? await apiPutJson(url, token, parsedBody)
+          : await apiDeleteJson(url, token);
+
+    if (result.ok) {
+      const table = ENTITY_TABLE[op.primary_entity_type];
+      const newServerId = op.method === 'POST' ? (result.data?.id ?? null) : null;
+
+      // Один и тот же приём, что и в queueOperation (Task 14): очистка
+      // dirty, запись server_id и удаление отправленной строки из очереди —
+      // всё в одной транзакции. Если приложение убьют между этими тремя
+      // записями, следующий проход иначе нашёл бы ту же операцию всё ещё
+      // pending, но уже с записанным server_id — и отправил бы тот же POST
+      // повторно, получив либо дубликат сущности на сервере, либо
+      // SQLITE_CONSTRAINT на втором присвоении server_id (колонка UNIQUE).
+      await db.withTransactionAsync(async () => {
+        await db.runAsync(`UPDATE ${table} SET dirty = 0 WHERE local_id = ?;`, [
+          op.primary_entity_local_id,
+        ]);
+        if (newServerId != null) {
+          await db.runAsync(`UPDATE ${table} SET server_id = ? WHERE local_id = ?;`, [
+            newServerId,
+            op.primary_entity_local_id,
+          ]);
+        }
+        await db.runAsync(`DELETE FROM pending_operations WHERE id = ?;`, [op.id]);
+      });
+
+      if (newServerId != null) {
+        resolvedThisPass.set(`${op.primary_entity_type}:${op.primary_entity_local_id}`, newServerId);
+      }
+      continue;
+    }
+
+    if (result.kind === '422') {
+      await db.runAsync(
+        `UPDATE pending_operations SET status = 'failed', last_error = ? WHERE id = ?;`,
+        [result.error, op.id],
+      );
+      failureListener?.(`Не удалось сохранить изменения. Попробуйте ещё раз позже.`);
+      continue;
+    }
+
+    // 401 или сетевая ошибка — прерываем весь проход, оставляя эту и все
+    // последующие операции pending для следующего триггера.
+    return;
+  }
 }

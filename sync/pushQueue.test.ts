@@ -1,0 +1,664 @@
+import type { SqlExecutor, SqlRunResult, EntityType, EntityRef } from '@/db/repositories/types';
+
+jest.mock('expo-secure-store', () => ({
+  getItemAsync: jest.fn(),
+}));
+
+jest.mock('./httpClient', () => ({
+  apiPostJson: jest.fn(),
+  apiPutJson: jest.fn(),
+  apiDeleteJson: jest.fn(),
+}));
+
+interface FakeEntityRow {
+  local_id: string;
+  server_id: number | null;
+  dirty: number;
+}
+
+interface FakePendingOp {
+  id: number;
+  method: 'POST' | 'PUT' | 'DELETE';
+  endpoint_template: string;
+  body_json: string;
+  created_at: string;
+  status: string;
+  retry_count: number;
+  last_error: string | null;
+  primary_entity_type: EntityType;
+  primary_entity_local_id: string;
+  affected_entities: string;
+}
+
+interface FakeState {
+  houses: Map<string, FakeEntityRow>;
+  organizations: Map<string, FakeEntityRow>;
+  employees: Map<string, FakeEntityRow>;
+  pendingOperations: FakePendingOp[];
+}
+
+function createFakeState(): FakeState {
+  return {
+    houses: new Map(),
+    organizations: new Map(),
+    employees: new Map(),
+    pendingOperations: [],
+  };
+}
+
+function makeOp(overrides: Partial<FakePendingOp> & { id: number }): FakePendingOp {
+  return {
+    method: 'PUT',
+    endpoint_template: '/entities/1',
+    body_json: '{}',
+    created_at: 'A',
+    status: 'pending',
+    retry_count: 0,
+    last_error: null,
+    primary_entity_type: 'house',
+    primary_entity_local_id: 'h-1',
+    affected_entities: JSON.stringify([{ type: 'house', localId: 'h-1' } as EntityRef]),
+    ...overrides,
+  };
+}
+
+function tableForSql(sql: string, state: FakeState): Map<string, FakeEntityRow> | null {
+  if (sql.includes('houses')) return state.houses;
+  if (sql.includes('organizations')) return state.organizations;
+  if (sql.includes('employees')) return state.employees;
+  return null;
+}
+
+interface FakeDb extends SqlExecutor {
+  getFirstAsyncCalls: { sql: string; params: unknown[] }[];
+}
+
+function createFakeDb(state: FakeState): FakeDb {
+  const getFirstAsyncCalls: { sql: string; params: unknown[] }[] = [];
+
+  const getFirstAsync = jest.fn(async (sql: string, params: unknown[]) => {
+    getFirstAsyncCalls.push({ sql, params });
+
+    if (sql.includes('SELECT server_id FROM')) {
+      const table = tableForSql(sql, state);
+      const localId = params[0] as string;
+      const row = table?.get(localId);
+      return row ? { server_id: row.server_id } : null;
+    }
+
+    if (sql.includes('FROM pending_operations') && sql.includes("method = 'POST'")) {
+      const [entityType, localId] = params as [EntityType, string];
+      const matches = state.pendingOperations
+        .filter(
+          (op) =>
+            op.method === 'POST' &&
+            op.primary_entity_type === entityType &&
+            op.primary_entity_local_id === localId,
+        )
+        .sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
+      return matches[0] ? { status: matches[0].status } : null;
+    }
+
+    return null;
+  });
+
+  const runAsync = jest.fn(async (sql: string, params: unknown[]): Promise<SqlRunResult> => {
+    if (sql.includes("UPDATE pending_operations SET status = 'failed'")) {
+      const [lastError, id] = params as [string, number];
+      const op = state.pendingOperations.find((o) => o.id === id);
+      if (op) {
+        op.status = 'failed';
+        op.last_error = lastError;
+      }
+    } else if (sql.includes('SET dirty = 0')) {
+      const table = tableForSql(sql, state);
+      const localId = params[0] as string;
+      const row = table?.get(localId);
+      if (row) row.dirty = 0;
+    } else if (sql.includes('SET server_id = ?')) {
+      const table = tableForSql(sql, state);
+      const [serverId, localId] = params as [number, string];
+      const row = table?.get(localId);
+      if (row) row.server_id = serverId;
+    } else if (sql.includes('DELETE FROM pending_operations')) {
+      const [id] = params as [number];
+      state.pendingOperations = state.pendingOperations.filter((o) => o.id !== id);
+    }
+    return { changes: 1, lastInsertRowId: 1 };
+  });
+
+  const getAllAsync = jest.fn(async (sql: string) => {
+    if (sql.includes('FROM pending_operations')) {
+      return state.pendingOperations
+        .filter((op) => op.status === 'pending')
+        .slice()
+        .sort((a, b) => (a.created_at < b.created_at ? -1 : 1));
+    }
+    return [];
+  });
+
+  const withTransactionAsync = jest.fn(async (task: () => Promise<void>) => {
+    await task();
+  });
+
+  return {
+    execAsync: jest.fn(async () => {}),
+    runAsync,
+    getAllAsync,
+    getFirstAsync,
+    withTransactionAsync,
+    getFirstAsyncCalls,
+  } as unknown as FakeDb;
+}
+
+function setupModules(db: SqlExecutor, token: string | null): void {
+  jest.doMock('@/db/client', () => ({
+    getDb: jest.fn().mockResolvedValue(db),
+  }));
+  const secureStore = require('expo-secure-store');
+  secureStore.getItemAsync.mockResolvedValue(token);
+  process.env.EXPO_PUBLIC_API_URL = 'https://api.test';
+}
+
+describe('pushQueue', () => {
+  beforeEach(() => {
+    jest.resetModules();
+  });
+
+  it('processes pending operations in created_at (FIFO) order', async () => {
+    const state = createFakeState();
+    state.houses.set('h-1', { local_id: 'h-1', server_id: 10, dirty: 0 });
+    state.pendingOperations.push(
+      makeOp({ id: 2, created_at: 'B', endpoint_template: '/entities/b' }),
+      makeOp({ id: 1, created_at: 'A', endpoint_template: '/entities/a' }),
+    );
+    const db = createFakeDb(state);
+    setupModules(db, 'token');
+
+    const httpClient = require('./httpClient');
+    const calledUrls: string[] = [];
+    httpClient.apiPutJson.mockImplementation(async (url: string) => {
+      calledUrls.push(url);
+      return { ok: true, data: {} };
+    });
+
+    const { pushQueue } = require('./pushQueue');
+    await pushQueue();
+
+    expect(calledUrls).toEqual([
+      'https://api.test/entities/a',
+      'https://api.test/entities/b',
+    ]);
+  });
+
+  it('substitutes a resolved local_id (from the same table row, cross-pass) into endpoint_template and body_json before sending', async () => {
+    const state = createFakeState();
+    state.houses.set('h-uuid', { local_id: 'h-uuid', server_id: 42, dirty: 0 });
+    state.pendingOperations.push(
+      makeOp({
+        id: 1,
+        endpoint_template: '/houses/h-uuid',
+        body_json: '{"note":"x"}',
+        primary_entity_type: 'house',
+        primary_entity_local_id: 'h-uuid',
+        affected_entities: JSON.stringify([{ type: 'house', localId: 'h-uuid' }]),
+      }),
+    );
+    const db = createFakeDb(state);
+    setupModules(db, 'token');
+
+    const httpClient = require('./httpClient');
+    httpClient.apiPutJson.mockResolvedValue({ ok: true, data: {} });
+
+    const { pushQueue } = require('./pushQueue');
+    await pushQueue();
+
+    expect(httpClient.apiPutJson).toHaveBeenCalledTimes(1);
+    const [url] = httpClient.apiPutJson.mock.calls[0];
+    expect(url).toBe('https://api.test/houses/42');
+    expect(url).not.toContain('h-uuid');
+  });
+
+  it('resolves a local_id created earlier in the same pass via the in-memory map, without an extra SELECT', async () => {
+    const state = createFakeState();
+    // No pre-existing house row: this local_id only comes into existence via
+    // operation 1's own POST succeeding within this pass.
+    state.pendingOperations.push(
+      makeOp({
+        id: 1,
+        method: 'POST',
+        created_at: 'A',
+        endpoint_template: '/houses',
+        body_json: '{"city":"Moscow"}',
+        primary_entity_type: 'house',
+        primary_entity_local_id: 'h-uuid',
+        affected_entities: JSON.stringify([{ type: 'house', localId: 'h-uuid' }]),
+      }),
+      makeOp({
+        id: 2,
+        method: 'PUT',
+        created_at: 'B',
+        endpoint_template: '/houses/h-uuid',
+        body_json: '{"note":"y"}',
+        primary_entity_type: 'house',
+        primary_entity_local_id: 'h-uuid',
+        affected_entities: JSON.stringify([{ type: 'house', localId: 'h-uuid' }]),
+      }),
+    );
+    const db = createFakeDb(state);
+    setupModules(db, 'token');
+
+    const httpClient = require('./httpClient');
+    httpClient.apiPostJson.mockResolvedValue({ ok: true, data: { id: 42 } });
+    httpClient.apiPutJson.mockResolvedValue({ ok: true, data: {} });
+
+    const { pushQueue } = require('./pushQueue');
+    await pushQueue();
+
+    expect(httpClient.apiPostJson).toHaveBeenCalledTimes(1);
+    expect(httpClient.apiPutJson).toHaveBeenCalledTimes(1);
+    const [putUrl] = httpClient.apiPutJson.mock.calls[0];
+    expect(putUrl).toBe('https://api.test/houses/42');
+
+    // No SELECT server_id FROM houses WHERE local_id = 'h-uuid' was ever
+    // issued: op1 never needs to resolve its own local_id (self-reference
+    // never appears in its own request), and op2 resolves it purely from
+    // the in-memory map populated by op1's success.
+    const selectsForHUuid = db.getFirstAsyncCalls.filter(
+      (call) => call.sql.includes('SELECT server_id FROM houses') && call.params[0] === 'h-uuid',
+    );
+    expect(selectsForHUuid).toHaveLength(0);
+  });
+
+  it('on 2xx: removes the operation, clears dirty, and for a create operation stores the returned server_id', async () => {
+    const state = createFakeState();
+    state.houses.set('h-1', { local_id: 'h-1', server_id: null, dirty: 1 });
+    state.pendingOperations.push(
+      makeOp({
+        id: 1,
+        method: 'POST',
+        endpoint_template: '/houses',
+        body_json: '{"city":"Moscow"}',
+        primary_entity_type: 'house',
+        primary_entity_local_id: 'h-1',
+        affected_entities: '[]',
+      }),
+    );
+    const db = createFakeDb(state);
+    setupModules(db, 'token');
+
+    const httpClient = require('./httpClient');
+    httpClient.apiPostJson.mockResolvedValue({ ok: true, data: { id: 99 } });
+
+    const { pushQueue } = require('./pushQueue');
+    await pushQueue();
+
+    expect(state.pendingOperations).toHaveLength(0);
+    const house = state.houses.get('h-1')!;
+    expect(house.dirty).toBe(0);
+    expect(house.server_id).toBe(99);
+  });
+
+  it('sends a create (POST) operation even though the entity being created has no server_id yet — its own local_id never appears in its own request, so it must not require self-resolution', async () => {
+    const state = createFakeState();
+    state.houses.set('h-new', { local_id: 'h-new', server_id: null, dirty: 1 });
+    state.pendingOperations.push(
+      makeOp({
+        id: 1,
+        method: 'POST',
+        endpoint_template: '/houses',
+        body_json: '{"city":"Moscow"}',
+        primary_entity_type: 'house',
+        primary_entity_local_id: 'h-new',
+        affected_entities: JSON.stringify([{ type: 'house', localId: 'h-new' }]),
+      }),
+    );
+    const db = createFakeDb(state);
+    setupModules(db, 'token');
+
+    const httpClient = require('./httpClient');
+    httpClient.apiPostJson.mockResolvedValue({ ok: true, data: { id: 5 } });
+
+    const { pushQueue } = require('./pushQueue');
+    await pushQueue();
+
+    expect(httpClient.apiPostJson).toHaveBeenCalledTimes(1);
+    expect(state.pendingOperations).toHaveLength(0);
+    expect(state.houses.get('h-new')!.server_id).toBe(5);
+  });
+
+  it('on 2xx for a create: the dirty-clear, server_id write, and pending_operations delete happen inside one transaction', async () => {
+    const state = createFakeState();
+    state.houses.set('h-1', { local_id: 'h-1', server_id: null, dirty: 1 });
+    state.pendingOperations.push(
+      makeOp({
+        id: 1,
+        method: 'POST',
+        endpoint_template: '/houses',
+        body_json: '{}',
+        primary_entity_type: 'house',
+        primary_entity_local_id: 'h-1',
+        affected_entities: '[]',
+      }),
+    );
+    const db = createFakeDb(state);
+    setupModules(db, 'token');
+
+    const calls: string[] = [];
+    (db.withTransactionAsync as jest.Mock).mockImplementation(async (task: () => Promise<void>) => {
+      calls.push('tx-start');
+      await task();
+      calls.push('tx-end');
+    });
+    (db.runAsync as jest.Mock).mockImplementation(async (sql: string, params: unknown[]) => {
+      if (sql.includes('SET dirty = 0')) {
+        calls.push('dirty');
+        state.houses.get(params[0] as string)!.dirty = 0;
+      } else if (sql.includes('SET server_id = ?')) {
+        calls.push('server_id');
+        const [serverId, localId] = params as [number, string];
+        state.houses.get(localId)!.server_id = serverId;
+      } else if (sql.includes('DELETE FROM pending_operations')) {
+        calls.push('delete');
+        state.pendingOperations = [];
+      }
+      return { changes: 1, lastInsertRowId: 1 };
+    });
+
+    const httpClient = require('./httpClient');
+    httpClient.apiPostJson.mockResolvedValue({ ok: true, data: { id: 7 } });
+
+    const { pushQueue } = require('./pushQueue');
+    await pushQueue();
+
+    expect(calls).toEqual(['tx-start', 'dirty', 'server_id', 'delete', 'tx-end']);
+  });
+
+  it('on 422: marks the operation failed with last_error, and continues to the next operation', async () => {
+    const state = createFakeState();
+    state.houses.set('h-1', { local_id: 'h-1', server_id: 10, dirty: 0 });
+    state.houses.set('h-2', { local_id: 'h-2', server_id: 20, dirty: 0 });
+    state.pendingOperations.push(
+      makeOp({
+        id: 1,
+        created_at: 'A',
+        endpoint_template: '/entities/1',
+        primary_entity_type: 'house',
+        primary_entity_local_id: 'h-1',
+        affected_entities: JSON.stringify([{ type: 'house', localId: 'h-1' }]),
+      }),
+      makeOp({
+        id: 2,
+        created_at: 'B',
+        endpoint_template: '/entities/2',
+        primary_entity_type: 'house',
+        primary_entity_local_id: 'h-2',
+        affected_entities: JSON.stringify([{ type: 'house', localId: 'h-2' }]),
+      }),
+    );
+    const db = createFakeDb(state);
+    setupModules(db, 'token');
+
+    const httpClient = require('./httpClient');
+    httpClient.apiPutJson
+      .mockResolvedValueOnce({ ok: false, kind: '422', status: 422, error: 'validation failed' })
+      .mockResolvedValueOnce({ ok: true, data: {} });
+
+    const { pushQueue } = require('./pushQueue');
+    await pushQueue();
+
+    const op1 = state.pendingOperations.find((o) => o.id === 1);
+    expect(op1?.status).toBe('failed');
+    expect(op1?.last_error).toBe('validation failed');
+    expect(httpClient.apiPutJson).toHaveBeenCalledTimes(2);
+    expect(state.pendingOperations.find((o) => o.id === 2)).toBeUndefined();
+  });
+
+  it('on 401: aborts the whole pass immediately, leaves remaining (including the failing) operations pending', async () => {
+    const state = createFakeState();
+    state.houses.set('h-1', { local_id: 'h-1', server_id: 10, dirty: 0 });
+    state.houses.set('h-2', { local_id: 'h-2', server_id: 20, dirty: 0 });
+    state.pendingOperations.push(
+      makeOp({
+        id: 1,
+        created_at: 'A',
+        primary_entity_type: 'house',
+        primary_entity_local_id: 'h-1',
+        affected_entities: JSON.stringify([{ type: 'house', localId: 'h-1' }]),
+      }),
+      makeOp({
+        id: 2,
+        created_at: 'B',
+        primary_entity_type: 'house',
+        primary_entity_local_id: 'h-2',
+        affected_entities: JSON.stringify([{ type: 'house', localId: 'h-2' }]),
+      }),
+    );
+    const db = createFakeDb(state);
+    setupModules(db, 'token');
+
+    const httpClient = require('./httpClient');
+    httpClient.apiPutJson.mockResolvedValue({ ok: false, kind: '401', status: 401 });
+
+    const { pushQueue } = require('./pushQueue');
+    await pushQueue();
+
+    expect(httpClient.apiPutJson).toHaveBeenCalledTimes(1);
+    expect(state.pendingOperations).toHaveLength(2);
+    expect(state.pendingOperations.every((o) => o.status === 'pending')).toBe(true);
+  });
+
+  it('on network error: aborts the pass, leaves the operation pending', async () => {
+    const state = createFakeState();
+    state.houses.set('h-1', { local_id: 'h-1', server_id: 10, dirty: 0 });
+    state.houses.set('h-2', { local_id: 'h-2', server_id: 20, dirty: 0 });
+    state.pendingOperations.push(
+      makeOp({
+        id: 1,
+        created_at: 'A',
+        primary_entity_type: 'house',
+        primary_entity_local_id: 'h-1',
+        affected_entities: JSON.stringify([{ type: 'house', localId: 'h-1' }]),
+      }),
+      makeOp({
+        id: 2,
+        created_at: 'B',
+        primary_entity_type: 'house',
+        primary_entity_local_id: 'h-2',
+        affected_entities: JSON.stringify([{ type: 'house', localId: 'h-2' }]),
+      }),
+    );
+    const db = createFakeDb(state);
+    setupModules(db, 'token');
+
+    const httpClient = require('./httpClient');
+    httpClient.apiPutJson.mockResolvedValue({
+      ok: false,
+      kind: 'network',
+      error: 'Сетевая ошибка',
+    });
+
+    const { pushQueue } = require('./pushQueue');
+    await pushQueue();
+
+    expect(httpClient.apiPutJson).toHaveBeenCalledTimes(1);
+    expect(state.pendingOperations).toHaveLength(2);
+    expect(state.pendingOperations.find((o) => o.id === 1)?.status).toBe('pending');
+  });
+
+  it('blocks a dependent operation when the local_id it references belongs to a failed (not pending) create', async () => {
+    const state = createFakeState();
+    // The create for 'h-uuid' already failed on a prior pass; it's still
+    // present in pending_operations (as 'failed', not deleted) but no longer
+    // returned by the 'pending'-only query.
+    state.pendingOperations.push(
+      makeOp({
+        id: 1,
+        method: 'POST',
+        created_at: 'A',
+        status: 'failed',
+        last_error: 'network',
+        endpoint_template: '/houses',
+        body_json: '{}',
+        primary_entity_type: 'house',
+        primary_entity_local_id: 'h-uuid',
+        affected_entities: JSON.stringify([{ type: 'house', localId: 'h-uuid' }]),
+      }),
+      makeOp({
+        id: 2,
+        method: 'PUT',
+        created_at: 'B',
+        endpoint_template: '/houses/h-uuid',
+        body_json: '{"note":"y"}',
+        primary_entity_type: 'house',
+        primary_entity_local_id: 'h-uuid',
+        affected_entities: JSON.stringify([{ type: 'house', localId: 'h-uuid' }]),
+      }),
+    );
+    const db = createFakeDb(state);
+    setupModules(db, 'token');
+
+    const httpClient = require('./httpClient');
+
+    const { pushQueue } = require('./pushQueue');
+    await pushQueue();
+
+    expect(httpClient.apiPutJson).not.toHaveBeenCalled();
+    expect(httpClient.apiPostJson).not.toHaveBeenCalled();
+    const op2 = state.pendingOperations.find((o) => o.id === 2);
+    expect(op2?.status).toBe('failed');
+    expect(op2?.last_error).toBe('blocked: parent create failed');
+  });
+
+  it("checks blocking against every local_id referenced (primary and non-primary), not just primary_entity_local_id", async () => {
+    const state = createFakeState();
+    // The house (primary) is already synced; the organization (referenced
+    // only in the body, as a non-primary affected entity) has a failed
+    // create — the composite PUT must still be blocked.
+    state.houses.set('h-1', { local_id: 'h-1', server_id: 10, dirty: 0 });
+    state.pendingOperations.push(
+      makeOp({
+        id: 1,
+        method: 'POST',
+        created_at: 'A',
+        status: 'failed',
+        endpoint_template: '/organizations',
+        body_json: '{}',
+        primary_entity_type: 'organization',
+        primary_entity_local_id: 'org-uuid',
+        affected_entities: JSON.stringify([{ type: 'organization', localId: 'org-uuid' }]),
+      }),
+      makeOp({
+        id: 2,
+        method: 'PUT',
+        created_at: 'B',
+        endpoint_template: '/houses/h-1/organization',
+        body_json: '{"organization_id":"org-uuid"}',
+        primary_entity_type: 'house',
+        primary_entity_local_id: 'h-1',
+        affected_entities: JSON.stringify([
+          { type: 'house', localId: 'h-1' },
+          { type: 'organization', localId: 'org-uuid' },
+        ]),
+      }),
+    );
+    const db = createFakeDb(state);
+    setupModules(db, 'token');
+
+    const httpClient = require('./httpClient');
+
+    const { pushQueue } = require('./pushQueue');
+    await pushQueue();
+
+    expect(httpClient.apiPutJson).not.toHaveBeenCalled();
+    const op2 = state.pendingOperations.find((o) => o.id === 2);
+    expect(op2?.status).toBe('failed');
+    expect(op2?.last_error).toBe('blocked: parent create failed');
+  });
+
+  it("resolves and blocking-checks a non-POST operation's own primaryEntity even when its local_id never appears as literal text in endpoint_template/body_json", async () => {
+    const state = createFakeState();
+    // house is resolved (already synced); organization is primary but its
+    // create failed, and its local_id never appears as text anywhere in
+    // this operation — exactly EditOrganization.tsx's (Task 18) shape.
+    state.houses.set('h-1', { local_id: 'h-1', server_id: 10, dirty: 0 });
+    state.pendingOperations.push(
+      makeOp({
+        id: 1,
+        method: 'POST',
+        created_at: 'A',
+        status: 'failed',
+        endpoint_template: '/organizations',
+        body_json: '{}',
+        primary_entity_type: 'organization',
+        primary_entity_local_id: 'org-uuid',
+        affected_entities: JSON.stringify([{ type: 'organization', localId: 'org-uuid' }]),
+      }),
+      makeOp({
+        id: 2,
+        method: 'PUT',
+        created_at: 'B',
+        endpoint_template: '/houses/h-1/organization',
+        body_json: JSON.stringify({
+          organization: {
+            address: 'x',
+            phones: [],
+            schedule_id: 1,
+            employees: null,
+          },
+        }),
+        primary_entity_type: 'organization',
+        primary_entity_local_id: 'org-uuid',
+        affected_entities: JSON.stringify([
+          { type: 'house', localId: 'h-1' },
+          { type: 'organization', localId: 'org-uuid' },
+        ]),
+      }),
+    );
+    const db = createFakeDb(state);
+    setupModules(db, 'token');
+
+    // Sanity check on the test's own fixture: the primary's local_id really
+    // is absent from both endpoint_template and body_json, so a text-scan-only
+    // implementation would never even consider resolving/blocking-checking it.
+    const op2Fixture = state.pendingOperations[1];
+    expect(op2Fixture.endpoint_template).not.toContain('org-uuid');
+    expect(op2Fixture.body_json).not.toContain('org-uuid');
+
+    const httpClient = require('./httpClient');
+
+    const { pushQueue } = require('./pushQueue');
+    await pushQueue();
+
+    expect(httpClient.apiPutJson).not.toHaveBeenCalled();
+    const op2 = state.pendingOperations.find((o) => o.id === 2);
+    expect(op2?.status).toBe('failed');
+    expect(op2?.last_error).toBe('blocked: parent create failed');
+  });
+
+  it('single-flight: a second concurrent call to pushQueue while one is running is a no-op', async () => {
+    const state = createFakeState();
+    state.houses.set('h-1', { local_id: 'h-1', server_id: 10, dirty: 0 });
+    state.pendingOperations.push(makeOp({ id: 1 }));
+    const db = createFakeDb(state);
+    setupModules(db, 'token');
+
+    const httpClient = require('./httpClient');
+    let resolveFetch: (value: { ok: true; data: Record<string, never> }) => void;
+    const pending = new Promise<{ ok: true; data: Record<string, never> }>((resolve) => {
+      resolveFetch = resolve;
+    });
+    httpClient.apiPutJson.mockImplementation(() => pending);
+
+    const { pushQueue } = require('./pushQueue');
+
+    const first = pushQueue();
+    const second = pushQueue();
+
+    resolveFetch!({ ok: true, data: {} });
+    await first;
+    await second;
+
+    expect(httpClient.apiPutJson).toHaveBeenCalledTimes(1);
+  });
+});
