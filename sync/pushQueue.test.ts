@@ -100,12 +100,13 @@ function createFakeDb(state: FakeState): FakeDb {
     }
 
     if (sql.includes('SELECT id FROM pending_operations') && sql.includes("status = 'pending'")) {
-      const [entityType, localId] = params as [EntityType, string];
+      const [entityType, localId, excludeId] = params as [EntityType, string, number];
       const match = state.pendingOperations.find(
         (op) =>
           op.primary_entity_type === entityType &&
           op.primary_entity_local_id === localId &&
-          op.status === 'pending',
+          op.status === 'pending' &&
+          op.id !== excludeId,
       );
       return match ? { id: match.id } : null;
     }
@@ -381,6 +382,56 @@ describe('pushQueue', () => {
     await pushQueue();
 
     expect(state.pendingOperations).toHaveLength(0);
+    expect(state.houses.get('h-1')!.dirty).toBe(0);
+  });
+
+  it("on 2xx: clears dirty even though another operation for the same entity still has status 'failed' — a terminal (e.g. 422'd) sibling must not block the dirty-clear", async () => {
+    const state = createFakeState();
+    state.houses.set('h-1', { local_id: 'h-1', server_id: 10, dirty: 1 });
+    state.pendingOperations.push(
+      // A prior operation on this same house already failed terminally
+      // (e.g. a 422) and is still sitting in pending_operations as an
+      // artifact for future UI, but it is NOT 'pending' — it must not count
+      // as "another pending operation" for this entity.
+      makeOp({
+        id: 1,
+        created_at: 'A',
+        status: 'failed',
+        last_error: 'validation failed',
+        endpoint_template: '/houses/h-1/info',
+        primary_entity_type: 'house',
+        primary_entity_local_id: 'h-1',
+        affected_entities: JSON.stringify([{ type: 'house', localId: 'h-1' }]),
+      }),
+      // This second, still-pending operation on the same house is the one
+      // this pass will send, and it succeeds.
+      makeOp({
+        id: 2,
+        created_at: 'B',
+        endpoint_template: '/houses/h-1/extra',
+        primary_entity_type: 'house',
+        primary_entity_local_id: 'h-1',
+        affected_entities: JSON.stringify([{ type: 'house', localId: 'h-1' }]),
+      }),
+    );
+    const db = createFakeDb(state);
+    setupModules(db, 'token');
+
+    const httpClient = require('./httpClient');
+    httpClient.apiPutJson.mockResolvedValue({ ok: true, data: {} });
+
+    const { pushQueue } = require('./pushQueue');
+    await pushQueue();
+
+    // Only the pending op (id 2) was ever sent — the failed op (id 1) is
+    // excluded from the 'pending'-only query used to select the work queue.
+    expect(httpClient.apiPutJson).toHaveBeenCalledTimes(1);
+    // The failed op remains untouched in pending_operations (terminal
+    // artifact); the succeeded op is removed.
+    expect(state.pendingOperations.find((o) => o.id === 1)?.status).toBe('failed');
+    expect(state.pendingOperations.find((o) => o.id === 2)).toBeUndefined();
+    // Despite the failed sibling still existing for this entity, dirty
+    // clears because no *pending* sibling remains.
     expect(state.houses.get('h-1')!.dirty).toBe(0);
   });
 

@@ -237,11 +237,18 @@ async function runPass(): Promise<void> {
         }
         await db.runAsync(`DELETE FROM pending_operations WHERE id = ?;`, [op.id]);
 
+        // `AND id != ?` is a defensive filter, not a load-bearing dependency
+        // on the DELETE above having already run: it makes this query
+        // correct regardless of statement order, so a future refactor that
+        // moves this check before the DELETE (or removes the DELETE-first
+        // ordering entirely) can't reintroduce the current op's own row as a
+        // false "other pending operation" and get an entity stuck dirty=1
+        // forever.
         const otherPending = await db.getFirstAsync<{ id: number }>(
           `SELECT id FROM pending_operations
-           WHERE primary_entity_type = ? AND primary_entity_local_id = ? AND status = 'pending'
+           WHERE primary_entity_type = ? AND primary_entity_local_id = ? AND status = 'pending' AND id != ?
            LIMIT 1;`,
-          [op.primary_entity_type, op.primary_entity_local_id],
+          [op.primary_entity_type, op.primary_entity_local_id, op.id],
         );
         if (!otherPending) {
           await db.runAsync(`UPDATE ${table} SET dirty = 0 WHERE local_id = ?;`, [
