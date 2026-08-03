@@ -14,6 +14,7 @@ interface FakeEntityRow {
   local_id: string;
   server_id: number | null;
   dirty: number;
+  server_updated_at?: string | null;
 }
 
 interface FakePendingOp {
@@ -135,11 +136,33 @@ function createFakeDb(state: FakeState): FakeDb {
     } else if (sql.includes('DELETE FROM pending_operations')) {
       const [id] = params as [number];
       state.pendingOperations = state.pendingOperations.filter((o) => o.id !== id);
+    } else if (sql.includes('SET server_updated_at')) {
+      const table = tableForSql(sql, state);
+      const [newUpdatedAt, localId] = params as [string, string];
+      const row = table?.get(localId);
+      if (row) row.server_updated_at = newUpdatedAt;
+    } else if (sql.includes('SET affected_entities')) {
+      const [affectedEntities, id] = params as [string, number];
+      const op = state.pendingOperations.find((o) => o.id === id);
+      if (op) op.affected_entities = affectedEntities;
     }
     return { changes: 1, lastInsertRowId: 1 };
   });
 
-  const getAllAsync = jest.fn(async (sql: string) => {
+  const getAllAsync = jest.fn(async (sql: string, params: unknown[]) => {
+    if (sql.includes('affected_entities LIKE')) {
+      const [excludeId, likePattern] = params as [number, string];
+      // Strip the '%...%' SQL LIKE wrapper down to the raw substring, mirroring
+      // the real query's cheap pre-filter (real correctness check is the
+      // JSON-parse loop in production code, not this fake).
+      const needle = likePattern.replace(/^%|%$/g, '');
+      return state.pendingOperations
+        .filter(
+          (op) =>
+            op.status === 'pending' && op.id !== excludeId && op.affected_entities.includes(needle),
+        )
+        .map((op) => ({ id: op.id, affected_entities: op.affected_entities }));
+    }
     if (sql.includes('FROM pending_operations')) {
       return state.pendingOperations
         .filter((op) => op.status === 'pending')
@@ -796,5 +819,111 @@ describe('pushQueue', () => {
     await second;
 
     expect(httpClient.apiPutJson).toHaveBeenCalledTimes(1);
+  });
+
+  it("on 2xx for a house op whose response carries updated_at: refreshes the house's server_updated_at and the baseUpdatedAt of a still-pending sibling operation on the same house (e.g. EditInfo.tsx and EditExtra.tsx queued offline)", async () => {
+    const state = createFakeState();
+    state.houses.set('h-uuid', {
+      local_id: 'h-uuid',
+      server_id: 42,
+      dirty: 1,
+      server_updated_at: 'T0',
+    });
+    state.pendingOperations.push(
+      makeOp({
+        id: 1,
+        created_at: 'A',
+        endpoint_template: '/houses/h-uuid/info',
+        primary_entity_type: 'house',
+        primary_entity_local_id: 'h-uuid',
+        affected_entities: JSON.stringify([
+          { type: 'house', localId: 'h-uuid', baseUpdatedAt: 'T0' },
+        ]),
+      }),
+      makeOp({
+        id: 2,
+        created_at: 'B',
+        endpoint_template: '/houses/h-uuid/extra',
+        primary_entity_type: 'house',
+        primary_entity_local_id: 'h-uuid',
+        affected_entities: JSON.stringify([
+          { type: 'house', localId: 'h-uuid', baseUpdatedAt: 'T1' },
+        ]),
+      }),
+    );
+    const db = createFakeDb(state);
+    setupModules(db, 'token');
+
+    const httpClient = require('./httpClient');
+    httpClient.apiPutJson
+      // op 1 (EditInfo) succeeds, and the server reports the house's new updated_at...
+      .mockResolvedValueOnce({ ok: true, data: { updated_at: 'T2' } })
+      // ...op 2 (EditExtra) is attempted next in the same pass but hits a
+      // network error, so it stays pending — exactly the "not yet pushed"
+      // state we need to inspect.
+      .mockResolvedValueOnce({ ok: false, kind: 'network', error: 'Сетевая ошибка' });
+
+    const { pushQueue } = require('./pushQueue');
+    await pushQueue();
+
+    expect(state.houses.get('h-uuid')!.server_updated_at).toBe('T2');
+
+    const op2 = state.pendingOperations.find((o) => o.id === 2)!;
+    expect(op2.status).toBe('pending');
+    const op2Refs = JSON.parse(op2.affected_entities) as EntityRef[];
+    expect(
+      op2Refs.find((r) => r.type === 'house' && r.localId === 'h-uuid')?.baseUpdatedAt,
+    ).toBe('T2');
+  });
+
+  it("on 2xx for a house op: does NOT refresh baseUpdatedAt of a sibling operation whose status is 'failed' — a terminal (e.g. 422'd) sibling is not 'still resolving' and must be left untouched, mirroring the dirty-clear exclusion policy", async () => {
+    const state = createFakeState();
+    state.houses.set('h-uuid', {
+      local_id: 'h-uuid',
+      server_id: 42,
+      dirty: 1,
+      server_updated_at: 'T0',
+    });
+    state.pendingOperations.push(
+      makeOp({
+        id: 1,
+        created_at: 'A',
+        endpoint_template: '/houses/h-uuid/info',
+        primary_entity_type: 'house',
+        primary_entity_local_id: 'h-uuid',
+        affected_entities: JSON.stringify([
+          { type: 'house', localId: 'h-uuid', baseUpdatedAt: 'T0' },
+        ]),
+      }),
+      makeOp({
+        id: 2,
+        created_at: 'B',
+        status: 'failed',
+        last_error: 'validation failed',
+        endpoint_template: '/houses/h-uuid/extra',
+        primary_entity_type: 'house',
+        primary_entity_local_id: 'h-uuid',
+        affected_entities: JSON.stringify([
+          { type: 'house', localId: 'h-uuid', baseUpdatedAt: 'T1' },
+        ]),
+      }),
+    );
+    const db = createFakeDb(state);
+    setupModules(db, 'token');
+
+    const httpClient = require('./httpClient');
+    httpClient.apiPutJson.mockResolvedValue({ ok: true, data: { updated_at: 'T2' } });
+
+    const { pushQueue } = require('./pushQueue');
+    await pushQueue();
+
+    expect(state.houses.get('h-uuid')!.server_updated_at).toBe('T2');
+
+    const op2 = state.pendingOperations.find((o) => o.id === 2)!;
+    expect(op2.status).toBe('failed');
+    const op2Refs = JSON.parse(op2.affected_entities) as EntityRef[];
+    expect(
+      op2Refs.find((r) => r.type === 'house' && r.localId === 'h-uuid')?.baseUpdatedAt,
+    ).toBe('T1');
   });
 });

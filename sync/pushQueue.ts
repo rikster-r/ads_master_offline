@@ -191,7 +191,7 @@ async function runPass(): Promise<void> {
     const url = `${apiUrl}${endpoint}`;
     const parsedBody = op.method === 'DELETE' ? undefined : JSON.parse(body);
 
-    const result: ApiSendResult<{ id?: number }> =
+    const result: ApiSendResult<{ id?: number; updated_at?: string }> =
       op.method === 'POST'
         ? await apiPostJson(url, token, parsedBody)
         : op.method === 'PUT'
@@ -254,6 +254,41 @@ async function runPass(): Promise<void> {
           await db.runAsync(`UPDATE ${table} SET dirty = 0 WHERE local_id = ?;`, [
             op.primary_entity_local_id,
           ]);
+        }
+
+        // Only for direct house ops whose 2xx response actually carries the house's
+        // fresh updated_at (POST/PUT/DELETE /houses directly) — composite ops like
+        // PUT /houses/{id}/organization don't return this and are skipped; this is
+        // an accepted, documented limitation (design spec, "Известные ограничения",
+        // item 5), not something this task fixes.
+        if (op.primary_entity_type === 'house' && result.data?.updated_at) {
+          const newUpdatedAt = result.data.updated_at as string;
+          await db.runAsync(`UPDATE houses SET server_updated_at = ? WHERE local_id = ?;`, [
+            newUpdatedAt,
+            op.primary_entity_local_id,
+          ]);
+
+          const siblings = await db.getAllAsync<{ id: number; affected_entities: string }>(
+            `SELECT id, affected_entities FROM pending_operations
+             WHERE status = 'pending' AND id != ? AND affected_entities LIKE ?;`,
+            [op.id, `%"localId":"${op.primary_entity_local_id}"%`],
+          );
+          for (const sibling of siblings) {
+            const refs = JSON.parse(sibling.affected_entities) as EntityRef[];
+            let changed = false;
+            for (const ref of refs) {
+              if (ref.type === 'house' && ref.localId === op.primary_entity_local_id && ref.baseUpdatedAt) {
+                ref.baseUpdatedAt = newUpdatedAt;
+                changed = true;
+              }
+            }
+            if (changed) {
+              await db.runAsync(`UPDATE pending_operations SET affected_entities = ? WHERE id = ?;`, [
+                JSON.stringify(refs),
+                sibling.id,
+              ]);
+            }
+          }
         }
       });
 
