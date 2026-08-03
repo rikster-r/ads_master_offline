@@ -17,8 +17,7 @@ import { fetcherWithToken } from '@/lib/fetcher';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { formatDateForAPI, splitDatetime } from '@/utils/dates';
-import { formatErrors } from '@/lib/errors';
-import { createLiveRefreshDeps, refreshHouseFromServer } from '@/sync/refreshEntity';
+import { queueOperation } from '@/sync/queueOperation';
 
 interface HouseInfo {
   city: string;
@@ -195,89 +194,114 @@ const EditHouseInfo = ({ setHasUnsavedChanges }: Props) => {
     setIsSaving(true);
 
     try {
-      const response = await fetch(
-        `${process.env.EXPO_PUBLIC_API_URL}/houses/${id}/info`,
-        {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
+      if (!house) throw new Error('Дом не загружен');
+
+      await queueOperation({
+        primaryEntity: { type: 'house', localId: house.local_id },
+        affectedEntities: [
+          { type: 'house', localId: house.local_id },
+          ...(house.organization_local_id
+            ? [{ type: 'organization' as const, localId: house.organization_local_id }]
+            : []),
+        ],
+        method: 'PUT',
+        endpointTemplate: `/houses/${house.local_id}/info`,
+        body: {
+          info: {
+            city: formData.city,
+            region: formData.region || null,
+            area: formData.area || null,
+            complex: formData.complex || null,
+            street: formData.street,
+            number: formData.number,
+            frame: formData.frame || null,
+            building: formData.building || null,
+            count_entrance: formData.count_entrance
+              ? parseInt(formData.count_entrance)
+              : null,
+            count_floor: formData.count_floor
+              ? parseInt(formData.count_floor)
+              : null,
+            count_apartment: formData.count_apartment
+              ? parseInt(formData.count_apartment)
+              : null,
+            square: formData.square || null,
+            intercom_code: formData.intercom_code || null,
+            key_location: formData.key_location || null,
+            maintenance_from: formData.maintenance_from,
+            maintenance_to: formData.maintenance_to,
+            address_type_id: parseInt(formData.address_type_id),
+            commercial: formData.commercial,
+            note: formData.note || null,
+            houseTariff: {
+              branch_id: house.house_tariff.branch_id,
+              // organization_id is a cross-entity reference: house_tariff's
+              // linked organization may not have synced to the server yet,
+              // in which case house.house_tariff.organization_id (the
+              // organization's server_id per mapHouseDetailRow) is '' rather
+              // than a real id. Store the organization's local_id string
+              // here instead and let pushQueue's substitution resolve it to
+              // the real server id once that organization's own create
+              // operation has gone through — same mechanism/rationale as the
+              // `employees` field in EditOrganization.tsx (Task 18); see
+              // pushQueue.ts's resolve/block comment for the full reasoning.
+              organization_id: house.organization_local_id,
+              date_maintenance_from:
+                formatDateForAPI(formData.houseTariff.date_maintenance_from) ||
+                null,
+              date_maintenance_to:
+                formatDateForAPI(formData.houseTariff.date_maintenance_to) ||
+                null,
+              rate: formData.houseTariff.rate,
+              sum_rate: formData.houseTariff.sum_rate,
+            },
           },
-          body: JSON.stringify({
-            info: {
-              city: formData.city,
-              region: formData.region || null,
-              area: formData.area || null,
-              complex: formData.complex || null,
-              street: formData.street,
-              number: formData.number,
-              frame: formData.frame || null,
-              building: formData.building || null,
-              count_entrance: formData.count_entrance
-                ? parseInt(formData.count_entrance)
-                : null,
-              count_floor: formData.count_floor
-                ? parseInt(formData.count_floor)
-                : null,
-              count_apartment: formData.count_apartment
+        },
+        applyLocally: async (db) => {
+          // Only the house's own scalar fields (this screen's form) are
+          // applied locally here. The houseTariff pass-through in the body
+          // above belongs to the separate house_tariffs table, which this
+          // operation doesn't touch — the local UI keeps showing the old
+          // tariff values until this op actually syncs to the server
+          // (there's no pull-refresh yet in this plan). Same accepted-gap
+          // rationale as EditOrganization.tsx's employees field (Task 18) —
+          // do not treat this as a general rule for future screens; check
+          // per-case.
+          await db.runAsync(
+            `UPDATE houses SET
+              city = ?, region = ?, area = ?, complex = ?, street = ?, number = ?,
+              frame = ?, building = ?, count_entrance = ?, count_floor = ?,
+              count_apartment = ?, square = ?, intercom_code = ?, key_location = ?,
+              maintenance_from = ?, maintenance_to = ?, address_type_id = ?,
+              commercial = ?, note = ?, dirty = 1
+             WHERE local_id = ?;`,
+            [
+              formData.city,
+              formData.region || null,
+              formData.area || null,
+              formData.complex || null,
+              formData.street,
+              formData.number,
+              formData.frame || null,
+              formData.building || null,
+              formData.count_entrance ? parseInt(formData.count_entrance) : null,
+              formData.count_floor ? parseInt(formData.count_floor) : null,
+              formData.count_apartment
                 ? parseInt(formData.count_apartment)
                 : null,
-              square: formData.square || null,
-              intercom_code: formData.intercom_code || null,
-              key_location: formData.key_location || null,
-              maintenance_from: formData.maintenance_from,
-              maintenance_to: formData.maintenance_to,
-              address_type_id: parseInt(formData.address_type_id),
-              commercial: formData.commercial,
-              note: formData.note || null,
-              houseTariff: {
-                branch_id: house ? house.house_tariff.branch_id : null,
-                organization_id: house
-                  ? house.house_tariff.organization_id
-                  : null,
-                date_maintenance_from:
-                  formatDateForAPI(
-                    formData.houseTariff.date_maintenance_from,
-                  ) || null,
-                date_maintenance_to:
-                  formatDateForAPI(formData.houseTariff.date_maintenance_to) ||
-                  null,
-                rate: formData.houseTariff.rate,
-                sum_rate: formData.houseTariff.sum_rate,
-              },
-            },
-          }),
+              formData.square || null,
+              formData.intercom_code || null,
+              formData.key_location || null,
+              formData.maintenance_from,
+              formData.maintenance_to,
+              parseInt(formData.address_type_id),
+              formData.commercial ? 1 : 0,
+              formData.note || null,
+              house.local_id,
+            ],
+          );
         },
-      );
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        if (response.status === 422 && data.errors) {
-          const formattedErrors = formatErrors(data.errors);
-          setErrors(formattedErrors.info);
-
-          if (formattedErrors.info.houseTariff.organization_id) {
-            Alert.alert(
-              'Ошибка',
-              formattedErrors.info.houseTariff.organization_id[0],
-            );
-            return;
-          } else {
-            Alert.alert('Ошибка валидации', 'Проверьте введенные данные');
-          }
-        } else {
-          throw new Error(data.message || 'Ошибка при сохранении');
-        }
-        return;
-      }
-
-      try {
-        const refreshDeps = await createLiveRefreshDeps(token as string);
-        await refreshHouseFromServer(refreshDeps, parseInt(id));
-      } catch (refreshError) {
-        console.error('Failed to refresh local cache:', refreshError);
-      }
+      });
 
       Alert.alert('Успешно', 'Информация о доме обновлена', [
         {
