@@ -189,23 +189,23 @@ describe('pullHouses', () => {
   });
 });
 
-type LocalHouseDetail = HouseDetailed & { local_id: string; organization_local_id: string | null };
+type LocalHouseSummary = House & { local_id: string };
 
-function createFakeHousesRepositoryWithDetails(
-  detailsByLocalId: Record<string, LocalHouseDetail | null>,
-): HousesRepository & { getDetailCalls: string[] } {
-  const getDetailCalls: string[] = [];
+function createFakeHousesRepositoryWithSummaries(
+  summaries: LocalHouseSummary[],
+): HousesRepository & { getAllSummariesCalls: number[] } {
+  const getAllSummariesCalls: number[] = [];
   return {
-    getDetailCalls,
+    getAllSummariesCalls,
     async getAllSummaries() {
-      return [];
+      getAllSummariesCalls.push(getAllSummariesCalls.length + 1);
+      return summaries;
     },
     async getDetailByServerId() {
       return null;
     },
-    async getDetailByLocalId(localId: string) {
-      getDetailCalls.push(localId);
-      return detailsByLocalId[localId] ?? null;
+    async getDetailByLocalId() {
+      return null;
     },
     async getSummariesByOrganizationServerId() {
       return [];
@@ -229,16 +229,15 @@ describe('resolveConflicts', () => {
       },
     ];
     const db = createFakeDb(pendingOps);
-    const housesRepo = createFakeHousesRepositoryWithDetails({
-      'srv:5': {
+    const housesRepo = createFakeHousesRepositoryWithSummaries([
+      {
         id: 5,
         updated_at: '2026-01-01T00:00:00Z',
         full_address: 'ул. Ленина, 5',
         city: 'Город',
         local_id: 'srv:5',
-        organization_local_id: null,
-      } as LocalHouseDetail,
-    });
+      } as LocalHouseSummary,
+    ]);
     const onConflict = jest.fn();
 
     await resolveConflicts({ db, housesRepo, onConflict });
@@ -257,16 +256,15 @@ describe('resolveConflicts', () => {
       },
     ];
     const db = createFakeDb(pendingOps);
-    const housesRepo = createFakeHousesRepositoryWithDetails({
-      'srv:5': {
+    const housesRepo = createFakeHousesRepositoryWithSummaries([
+      {
         id: 5,
         updated_at: '2026-03-01T00:00:00Z',
         full_address: 'ул. Ленина, 5',
         city: 'Город',
         local_id: 'srv:5',
-        organization_local_id: null,
-      } as LocalHouseDetail,
-    });
+      } as LocalHouseSummary,
+    ]);
     const onConflict = jest.fn();
 
     await resolveConflicts({ db, housesRepo, onConflict });
@@ -287,16 +285,15 @@ describe('resolveConflicts', () => {
       },
     ];
     const db = createFakeDb(pendingOps);
-    const housesRepo = createFakeHousesRepositoryWithDetails({
-      'srv:5': {
+    const housesRepo = createFakeHousesRepositoryWithSummaries([
+      {
         id: 5,
         updated_at: '2026-03-01T00:00:00Z',
         full_address: 'ул. Ленина, 5',
         city: 'Город',
         local_id: 'srv:5',
-        organization_local_id: null,
-      } as LocalHouseDetail,
-    });
+      } as LocalHouseSummary,
+    ]);
     const onConflict = jest.fn();
 
     await resolveConflicts({ db, housesRepo, onConflict });
@@ -321,14 +318,52 @@ describe('resolveConflicts', () => {
       },
     ];
     const db = createFakeDb(pendingOps);
-    const housesRepo = createFakeHousesRepositoryWithDetails({});
+    const housesRepo = createFakeHousesRepositoryWithSummaries([]);
     const onConflict = jest.fn();
 
     await resolveConflicts({ db, housesRepo, onConflict });
 
+    // getAllSummaries is now called unconditionally up front regardless of
+    // whether any op needs a house comparison, so what actually matters here
+    // is that no conflict/deletion/notification happened for these ops.
     expect(db.deletedIds).toEqual([]);
     expect(onConflict).not.toHaveBeenCalled();
-    expect(housesRepo.getDetailCalls).toEqual([]);
+  });
+
+  it('keeps checking subsequent house refs in a composite op after an earlier ref does not conflict', async () => {
+    const pendingOps: FakePendingOp[] = [
+      {
+        id: 6,
+        affected_entities: JSON.stringify([
+          { type: 'house', localId: 'srv:5', baseUpdatedAt: '2026-01-01T00:00:00Z' } as EntityRef,
+          { type: 'house', localId: 'srv:7', baseUpdatedAt: '2026-01-01T00:00:00Z' } as EntityRef,
+        ]),
+      },
+    ];
+    const db = createFakeDb(pendingOps);
+    const housesRepo = createFakeHousesRepositoryWithSummaries([
+      {
+        id: 5,
+        updated_at: '2026-01-01T00:00:00Z', // matches baseUpdatedAt: no conflict
+        full_address: 'ул. Ленина, 5',
+        city: 'Город',
+        local_id: 'srv:5',
+      } as LocalHouseSummary,
+      {
+        id: 7,
+        updated_at: '2026-04-01T00:00:00Z', // differs from baseUpdatedAt: conflicts
+        full_address: 'ул. Пушкина, 7',
+        city: 'Город',
+        local_id: 'srv:7',
+      } as LocalHouseSummary,
+    ]);
+    const onConflict = jest.fn();
+
+    await resolveConflicts({ db, housesRepo, onConflict });
+
+    expect(db.deletedIds).toEqual([6]);
+    expect(onConflict).toHaveBeenCalledTimes(1);
+    expect(onConflict.mock.calls[0][0]).toContain('ул. Пушкина, 7');
   });
 });
 
@@ -661,15 +696,24 @@ describe('pullSync', () => {
       },
     ];
     const db = createFakeDb(pendingOps);
-    housesRepo.getDetailByLocalId = async (localId: string) => {
-      if (localId !== 'srv:5') return null;
-      return {
-        id: 5,
-        updated_at: '2026-02-01T00:00:00Z',
-        full_address: 'ул. Тестовая, 5',
-        local_id: 'srv:5',
-        organization_local_id: null,
-      } as HouseDetailed & { local_id: string; organization_local_id: string | null };
+    // pullHouses's getAllSummaries() call (1st) must see the pre-pull local
+    // state to decide whether to fetch/upsert the detail; resolveConflicts's
+    // getAllSummaries() call (2nd) runs afterwards and, in a real repo, would
+    // see the just-upserted row -- simulated here by returning updated data
+    // from the 2nd call onwards.
+    let getAllSummariesCallCount = 0;
+    housesRepo.getAllSummaries = async () => {
+      getAllSummariesCallCount++;
+      if (getAllSummariesCallCount === 1) return localHouses;
+      return [
+        {
+          id: 5,
+          updated_at: '2026-02-01T00:00:00Z',
+          full_address: 'ул. Тестовая, 5',
+          city: 'Город',
+          local_id: 'srv:5',
+        } as LocalHouse,
+      ];
     };
     const syncMetaRepository = createFakeSyncMetaRepository(() => callOrder.push('syncMeta'));
     const onConflict = (message: string) => {

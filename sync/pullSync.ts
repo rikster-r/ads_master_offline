@@ -141,11 +141,15 @@ export async function pullOrganizationsAndEmployees(deps: {
 }
 
 // By the time this runs, pullHouses (above) has already refreshed any
-// externally-changed house's local server_updated_at (exposed here as
-// getDetailByLocalId(...).updated_at) to match the server -- so "did this
-// house change since a pending op was queued" is answered purely by
-// comparing the op's stored EntityRef.baseUpdatedAt against that current
-// local value, no extra network call needed. A composite op (house +
+// externally-changed house's local server_updated_at (exposed here via
+// getAllSummaries()) to match the server -- so "did this house change since
+// a pending op was queued" is answered purely by comparing the op's stored
+// EntityRef.baseUpdatedAt against that current local value, no extra network
+// call needed. getAllSummaries() is a single cheap query (unlike
+// getDetailByLocalId, which joins in tariffs/except-times/files per call)
+// and already carries updated_at/full_address/city -- everything this
+// function needs -- so it's fetched once up front and looked up in-memory,
+// the same pattern pullHouses uses above. A composite op (house +
 // organization refs, say) is dropped in full on a house conflict -- it's one
 // HTTP request, it can't be partially sent. Refs with no baseUpdatedAt
 // (creates, or non-house refs) have nothing to compare and are left alone.
@@ -154,10 +158,14 @@ export async function resolveConflicts(deps: {
   housesRepo: HousesRepository;
   onConflict: (message: string) => void;
 }): Promise<void> {
-  const ops = await deps.db.getAllAsync<{ id: number; affected_entities: string }>(
-    `SELECT id, affected_entities FROM pending_operations WHERE status = 'pending';`,
-    [],
-  );
+  const [houseSummaries, ops] = await Promise.all([
+    deps.housesRepo.getAllSummaries(),
+    deps.db.getAllAsync<{ id: number; affected_entities: string }>(
+      `SELECT id, affected_entities FROM pending_operations WHERE status = 'pending';`,
+      [],
+    ),
+  ]);
+  const houseByLocalId = new Map(houseSummaries.map((h) => [h.local_id, h]));
 
   for (const op of ops) {
     const refs = JSON.parse(op.affected_entities) as EntityRef[];
@@ -165,7 +173,7 @@ export async function resolveConflicts(deps: {
     if (houseRefs.length === 0) continue;
 
     for (const ref of houseRefs) {
-      const house = await deps.housesRepo.getDetailByLocalId(ref.localId);
+      const house = houseByLocalId.get(ref.localId);
       if (house && house.updated_at !== ref.baseUpdatedAt) {
         await deps.db.runAsync(`DELETE FROM pending_operations WHERE id = ?;`, [op.id]);
         deps.onConflict(
