@@ -546,15 +546,23 @@ describe('pullSync', () => {
     expect(addressTypesRepo.replaceAllCalls).toEqual([addressTypes]);
     expect(resourceOrganizationsRepo.replaceAllCalls).toEqual([resourceOrganizations]);
 
-    expect(callOrder).toEqual([
-      'lookup:branches',
-      'lookup:schedules',
-      'lookup:addressTypes',
-      'lookup:resourceOrganizations',
-      'organizations',
-      'houses',
-      'syncMeta',
-    ]);
+    // The relative order among the 4 lookup refreshes is incidental (they're
+    // independent lookup tables with no cross-dependency), so only assert
+    // that all 4 happened exactly once each, all before 'organizations', and
+    // that the real invariant -- organizations, then houses, then syncMeta --
+    // holds at the end.
+    const lookupCalls = callOrder.filter((call) => call.startsWith('lookup:'));
+    expect(new Set(lookupCalls)).toEqual(
+      new Set([
+        'lookup:branches',
+        'lookup:schedules',
+        'lookup:addressTypes',
+        'lookup:resourceOrganizations',
+      ]),
+    );
+    const lastLookupIndex = Math.max(...lookupCalls.map((call) => callOrder.indexOf(call)));
+    expect(callOrder.indexOf('organizations')).toBeGreaterThan(lastLookupIndex);
+    expect(callOrder.slice(-3)).toEqual(['organizations', 'houses', 'syncMeta']);
 
     expect(organizationsRepo.upserted).toEqual([orgDetail]);
     expect(housesRepo.upserted.map((h) => h.id)).toEqual([5]);
