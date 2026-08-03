@@ -71,6 +71,9 @@ function createFakeOrganizationsRepository(): OrganizationsRepository & {
     async getEmployeesByOrganizationLocalId() {
       return [];
     },
+    async getEmployeeDirtyFlagsByOrganizationLocalId() {
+      return [];
+    },
     async upsertOrganizationFromServer(org: OrganizationDetailed) {
       this.upsertedOrganizations.push(org);
     },

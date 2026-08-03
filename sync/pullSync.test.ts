@@ -367,8 +367,8 @@ describe('resolveConflicts', () => {
   });
 });
 
-type LocalOrganization = Organization & { local_id: string };
-type LocalEmployee = Employee & { local_id: string };
+type LocalOrganization = Organization & { local_id: string; dirty: number };
+type EmployeeDirtyFlag = { local_id: string; dirty: number };
 
 interface FakeReplaceEmployeesCall {
   organizationServerId: number;
@@ -378,7 +378,7 @@ interface FakeReplaceEmployeesCall {
 
 function createFakeOrganizationsRepository(
   localOrgs: LocalOrganization[],
-  employeesByOrgLocalId: Record<string, LocalEmployee[]> = {},
+  employeeDirtyFlagsByOrgLocalId: Record<string, EmployeeDirtyFlag[]> = {},
 ): OrganizationsRepository & {
   upserted: OrganizationDetailed[];
   removed: number[];
@@ -403,8 +403,11 @@ function createFakeOrganizationsRepository(
     async getEmployeesByOrganizationServerId() {
       return [];
     },
-    async getEmployeesByOrganizationLocalId(organizationLocalId: string) {
-      return employeesByOrgLocalId[organizationLocalId] ?? [];
+    async getEmployeesByOrganizationLocalId() {
+      return [];
+    },
+    async getEmployeeDirtyFlagsByOrganizationLocalId(organizationLocalId: string) {
+      return employeeDirtyFlagsByOrgLocalId[organizationLocalId] ?? [];
     },
     async upsertOrganizationFromServer(org: OrganizationDetailed) {
       this.upserted.push(org);
@@ -427,7 +430,7 @@ function createFakeOrganizationsRepository(
 describe('pullOrganizationsAndEmployees', () => {
   it('upserts an organization with no pending op and replaces employees with an empty protected-ids set', async () => {
     const localOrgs: LocalOrganization[] = [
-      { id: 1, name: 'Acme', local_id: 'srv:1' },
+      { id: 1, name: 'Acme', local_id: 'srv:1', dirty: 0 },
     ];
     const organizationsRepo = createFakeOrganizationsRepository(localOrgs);
     const db = createFakeDb([]);
@@ -464,7 +467,7 @@ describe('pullOrganizationsAndEmployees', () => {
 
   it('does NOT upsert the organization or replace its employees when a pending op references the organization', async () => {
     const localOrgs: LocalOrganization[] = [
-      { id: 1, name: 'Acme', local_id: 'srv:1' },
+      { id: 1, name: 'Acme', local_id: 'srv:1', dirty: 0 },
     ];
     const organizationsRepo = createFakeOrganizationsRepository(localOrgs);
     const pendingOps: FakePendingOp[] = [
@@ -488,7 +491,7 @@ describe('pullOrganizationsAndEmployees', () => {
 
   it('removes a local organization missing from the server list when no pending op references it', async () => {
     const localOrgs: LocalOrganization[] = [
-      { id: 7, name: 'Old Org', local_id: 'srv:7' },
+      { id: 7, name: 'Old Org', local_id: 'srv:7', dirty: 0 },
     ];
     const organizationsRepo = createFakeOrganizationsRepository(localOrgs);
     const db = createFakeDb([]);
@@ -503,7 +506,7 @@ describe('pullOrganizationsAndEmployees', () => {
 
   it('does NOT remove a local organization missing from the server list when a pending op references it', async () => {
     const localOrgs: LocalOrganization[] = [
-      { id: 7, name: 'Old Org', local_id: 'srv:7' },
+      { id: 7, name: 'Old Org', local_id: 'srv:7', dirty: 0 },
     ];
     const organizationsRepo = createFakeOrganizationsRepository(localOrgs);
     const pendingOps: FakePendingOp[] = [
@@ -531,7 +534,12 @@ describe('pullOrganizationsAndEmployees', () => {
     // either, so this exercises the local.id != null guard itself rather
     // than the pendingKeys protection exercised by the test above.
     const localOrgs: LocalOrganization[] = [
-      { id: null, name: 'Never Synced', local_id: 'local:ghost' } as unknown as LocalOrganization,
+      {
+        id: null,
+        name: 'Never Synced',
+        local_id: 'local:ghost',
+        dirty: 0,
+      } as unknown as LocalOrganization,
     ];
     const organizationsRepo = createFakeOrganizationsRepository(localOrgs);
     const db = createFakeDb([]);
@@ -546,14 +554,14 @@ describe('pullOrganizationsAndEmployees', () => {
 
   it('includes an employee with a pending op in protectedLocalIds when its organization is being refreshed', async () => {
     const localOrgs: LocalOrganization[] = [
-      { id: 1, name: 'Acme', local_id: 'srv:1' },
+      { id: 1, name: 'Acme', local_id: 'srv:1', dirty: 0 },
     ];
-    const localEmployees: LocalEmployee[] = [
-      { id: 10, organization_id: 1, full_name: 'John', position: 'Plumber', phone: '123', note: null, local_id: 'local:employee-a' },
-      { id: 11, organization_id: 1, full_name: 'Jane', position: 'Plumber', phone: '456', note: null, local_id: 'srv:11' },
+    const employeeDirtyFlags: EmployeeDirtyFlag[] = [
+      { local_id: 'local:employee-a', dirty: 0 },
+      { local_id: 'srv:11', dirty: 0 },
     ];
     const organizationsRepo = createFakeOrganizationsRepository(localOrgs, {
-      'srv:1': localEmployees,
+      'srv:1': employeeDirtyFlags,
     });
     const pendingOps: FakePendingOp[] = [
       {
@@ -564,6 +572,108 @@ describe('pullOrganizationsAndEmployees', () => {
       },
     ];
     const db = createFakeDb(pendingOps);
+    const detail: OrganizationDetailed = {
+      id: 1,
+      name: 'Acme',
+      full_name: null,
+      address: null,
+      phones: [],
+      schedule_id: 1,
+      time_from: '08:00',
+      time_end: '17:00',
+      start_cooperation: '2020-01-01',
+      end_cooperation: null,
+      branch_id: 1,
+      note: null,
+    };
+    const serverEmployees: Employee[] = [
+      { id: 11, organization_id: 1, full_name: 'Jane', position: 'Plumber', phone: '456', note: null },
+    ];
+    const fetchJson = buildFetchJson({
+      '/organizations': [{ id: 1, name: 'Acme' }],
+      '/organizations/1': detail,
+      '/organizations/1/employees': serverEmployees,
+    });
+
+    await pullOrganizationsAndEmployees({ fetchJson, organizationsRepo, db });
+
+    expect(organizationsRepo.replaceEmployeesCalls).toEqual([
+      {
+        organizationServerId: 1,
+        employees: serverEmployees,
+        protectedLocalIds: new Set(['local:employee-a']),
+      },
+    ]);
+  });
+
+  it('does NOT upsert an organization with dirty=1 even when no pending op references it (orphaned composite-op scenario)', async () => {
+    // Simulates a composite op (house + organization + employee refs) that
+    // wrote dirty=1 to the organization row instantly via applyLocally, then
+    // was later dropped WHOLESALE (house conflict in resolveConflicts, or the
+    // house being deleted server-side in pullHouses) before it ever reached
+    // the server -- pendingKeys is rebuilt fresh each Pull cycle from
+    // pending_operations, so once that row is gone there is no pending op
+    // left referencing this organization at all, even though its edit was
+    // never sent. dirty=1 must protect it on its own.
+    const localOrgs: LocalOrganization[] = [
+      { id: 1, name: 'Acme', local_id: 'srv:1', dirty: 1 },
+    ];
+    const organizationsRepo = createFakeOrganizationsRepository(localOrgs);
+    const db = createFakeDb([]);
+    const fetchJson = buildFetchJson({
+      '/organizations': [{ id: 1, name: 'Acme' }],
+    });
+
+    await pullOrganizationsAndEmployees({ fetchJson, organizationsRepo, db });
+
+    expect(organizationsRepo.upserted).toEqual([]);
+    expect(organizationsRepo.replaceEmployeesCalls).toEqual([]);
+  });
+
+  it('upserts an organization with dirty=0 and no pending op normally (clean entities still refresh)', async () => {
+    const localOrgs: LocalOrganization[] = [
+      { id: 1, name: 'Acme', local_id: 'srv:1', dirty: 0 },
+    ];
+    const organizationsRepo = createFakeOrganizationsRepository(localOrgs);
+    const db = createFakeDb([]);
+    const detail: OrganizationDetailed = {
+      id: 1,
+      name: 'Acme',
+      full_name: null,
+      address: null,
+      phones: [],
+      schedule_id: 1,
+      time_from: '08:00',
+      time_end: '17:00',
+      start_cooperation: '2020-01-01',
+      end_cooperation: null,
+      branch_id: 1,
+      note: null,
+    };
+    const employees: Employee[] = [];
+    const fetchJson = buildFetchJson({
+      '/organizations': [{ id: 1, name: 'Acme' }],
+      '/organizations/1': detail,
+      '/organizations/1/employees': employees,
+    });
+
+    await pullOrganizationsAndEmployees({ fetchJson, organizationsRepo, db });
+
+    expect(organizationsRepo.upserted).toEqual([detail]);
+  });
+
+  it('includes a dirty=1 employee in protectedLocalIds even with no pending op referencing that employee, when its (clean) organization is being refreshed', async () => {
+    const localOrgs: LocalOrganization[] = [
+      { id: 1, name: 'Acme', local_id: 'srv:1', dirty: 0 },
+    ];
+    const employeeDirtyFlags: EmployeeDirtyFlag[] = [
+      { local_id: 'local:employee-a', dirty: 1 },
+      { local_id: 'srv:11', dirty: 0 },
+    ];
+    const organizationsRepo = createFakeOrganizationsRepository(localOrgs, {
+      'srv:1': employeeDirtyFlags,
+    });
+    const db = createFakeDb([]); // no pending op anywhere
     const detail: OrganizationDetailed = {
       id: 1,
       name: 'Acme',
@@ -658,7 +768,7 @@ describe('pullSync', () => {
     );
 
     const localOrgs: LocalOrganization[] = [
-      { id: 1, name: 'Acme', local_id: 'srv:1' },
+      { id: 1, name: 'Acme', local_id: 'srv:1', dirty: 0 },
     ];
     const organizationsRepo = createFakeOrganizationsRepository(localOrgs);
     const orgDetail: OrganizationDetailed = {

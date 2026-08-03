@@ -9,7 +9,7 @@ import {
 } from './organizationMappers';
 
 export interface OrganizationsRepository {
-  getAllSummaries(): Promise<(Organization & { local_id: string })[]>;
+  getAllSummaries(): Promise<(Organization & { local_id: string; dirty: number })[]>;
   getDetailByServerId(serverId: number): Promise<(OrganizationDetailed & { local_id: string }) | null>;
   getDetailByLocalId(localId: string): Promise<(OrganizationDetailed & { local_id: string }) | null>;
   getLocalIdByServerId(serverId: number): Promise<string | null>;
@@ -17,6 +17,13 @@ export interface OrganizationsRepository {
   getEmployeesByOrganizationLocalId(
     organizationLocalId: string,
   ): Promise<(Employee & { local_id: string })[]>;
+  // Sync-internal helper (Pull's dirty-overwrite protection, see pullSync.ts)
+  // — deliberately NOT routed through mapEmployeeRow like the method above,
+  // since `dirty` is a sync bookkeeping detail that must not leak into the
+  // app-facing Employee type.
+  getEmployeeDirtyFlagsByOrganizationLocalId(
+    organizationLocalId: string,
+  ): Promise<{ local_id: string; dirty: number }[]>;
   upsertOrganizationFromServer(org: OrganizationDetailed): Promise<void>;
   replaceEmployeesForOrganization(
     organizationServerId: number,
@@ -69,11 +76,18 @@ const EMPLOYEES_SELECT = `
 export function createOrganizationsRepository(db: SqlExecutor): OrganizationsRepository {
   return {
     async getAllSummaries() {
-      const rows = await db.getAllAsync<{ local_id: string; server_id: number; name: string }>(
-        'SELECT local_id, server_id, name FROM organizations;',
-        [],
-      );
-      return rows.map((r) => ({ local_id: r.local_id, id: r.server_id, name: r.name }));
+      const rows = await db.getAllAsync<{
+        local_id: string;
+        server_id: number;
+        name: string;
+        dirty: number;
+      }>('SELECT local_id, server_id, name, dirty FROM organizations;', []);
+      return rows.map((r) => ({
+        local_id: r.local_id,
+        id: r.server_id,
+        name: r.name,
+        dirty: r.dirty,
+      }));
     },
 
     async getDetailByServerId(serverId: number) {
@@ -114,6 +128,13 @@ export function createOrganizationsRepository(db: SqlExecutor): OrganizationsRep
         [organizationLocalId],
       );
       return rows.map(mapEmployeeRow);
+    },
+
+    async getEmployeeDirtyFlagsByOrganizationLocalId(organizationLocalId: string) {
+      return db.getAllAsync<{ local_id: string; dirty: number }>(
+        'SELECT local_id, dirty FROM employees WHERE organization_local_id = ?;',
+        [organizationLocalId],
+      );
     },
 
     async upsertOrganizationFromServer(org: OrganizationDetailed) {

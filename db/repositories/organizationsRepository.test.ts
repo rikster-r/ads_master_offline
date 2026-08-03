@@ -15,26 +15,29 @@ function createMockDb(): jest.Mocked<SqlExecutor> {
 }
 
 describe('createOrganizationsRepository', () => {
-  it('getAllSummaries selects id and name from organizations', async () => {
+  it('getAllSummaries selects id, name and dirty from organizations', async () => {
     const db = createMockDb();
     const repo = createOrganizationsRepository(db);
 
     await repo.getAllSummaries();
 
     expect(db.getAllAsync).toHaveBeenCalledWith(
-      'SELECT local_id, server_id, name FROM organizations;',
+      'SELECT local_id, server_id, name, dirty FROM organizations;',
       [],
     );
   });
 
-  it('getAllSummaries includes local_id per row', async () => {
+  it('getAllSummaries includes local_id and the raw dirty flag per row', async () => {
     const db = createMockDb();
-    db.getAllAsync.mockResolvedValue([{ local_id: 'local-1', server_id: 1, name: 'X' }]);
+    db.getAllAsync.mockResolvedValue([
+      { local_id: 'local-1', server_id: 1, name: 'X', dirty: 1 },
+    ]);
     const repo = createOrganizationsRepository(db);
 
     const result = await repo.getAllSummaries();
 
     expect(result[0].local_id).toBe('local-1');
+    expect(result[0].dirty).toBe(1);
   });
 
   it('getDetailByServerId returns null when missing', async () => {
@@ -121,6 +124,26 @@ describe('createOrganizationsRepository', () => {
 
     expect(result).toHaveLength(1);
     expect(result[0].organization_id).toBeNull();
+  });
+
+  it('getEmployeeDirtyFlagsByOrganizationLocalId selects local_id and dirty for employees of an organization', async () => {
+    const db = createMockDb();
+    db.getAllAsync.mockResolvedValue([
+      { local_id: 'employee-local-1', dirty: 0 },
+      { local_id: 'employee-local-2', dirty: 1 },
+    ]);
+    const repo = createOrganizationsRepository(db);
+
+    const result = await repo.getEmployeeDirtyFlagsByOrganizationLocalId('org-local-1');
+
+    expect(db.getAllAsync).toHaveBeenCalledWith(
+      'SELECT local_id, dirty FROM employees WHERE organization_local_id = ?;',
+      ['org-local-1'],
+    );
+    expect(result).toEqual([
+      { local_id: 'employee-local-1', dirty: 0 },
+      { local_id: 'employee-local-2', dirty: 1 },
+    ]);
   });
 
   it('upsertOrganizationFromServer writes a row via INSERT OR REPLACE', async () => {
