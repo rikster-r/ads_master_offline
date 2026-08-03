@@ -102,6 +102,17 @@ const HouseEditExtrasScreen = ({ setHasUnsavedChanges }: Props) => {
     setHasUnsavedChanges(true);
   };
 
+  // Note: this screen has no inline field-error display, unlike sibling
+  // screens (e.g. EditOrganization.tsx). That's deliberate, not a
+  // regression: queueOperation queues the write optimistically and applies
+  // it locally, so it can't surface a server validation response
+  // synchronously anymore. This form never had real client-side validation
+  // to preserve — its old `errors` state only existed to render the
+  // previous server 422 response — so that now-unreachable error-display
+  // state was removed entirely rather than left dead in the code. Any
+  // validation/sync failures instead surface through the app-wide
+  // pushQueue failure-alert mechanism (setPushQueueFailureListener, wired
+  // up in hooks/useNetworkSync.ts).
   const handleSave = async () => {
     setIsSaving(true);
 
