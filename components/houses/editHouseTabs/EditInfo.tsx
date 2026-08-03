@@ -479,7 +479,6 @@ const EditHouseInfo = ({ setHasUnsavedChanges }: Props) => {
                   updateTariffField('date_maintenance_from', t)
                 }
                 placeholder="2024-01-01"
-                error={errors['houseTariff.date_maintenance_from']}
               />
 
               <LabeledInput
@@ -489,7 +488,6 @@ const EditHouseInfo = ({ setHasUnsavedChanges }: Props) => {
                   updateTariffField('date_maintenance_to', t)
                 }
                 placeholder="2024-12-31"
-                error={errors['houseTariff.date_maintenance_to']}
               />
             </FormRow>
 
@@ -525,17 +523,7 @@ const EditHouseInfo = ({ setHasUnsavedChanges }: Props) => {
                 onChangeText={(t) => updateTariffField('sum_rate', t || null)}
                 placeholder="15000"
                 keyboardType="numeric"
-                error={errors['houseTariff.sum_rate']}
               />
-            )}
-
-            {/* Hidden organization_id field for error display */}
-            {errors['houseTariff.organization_id'] && (
-              <View style={styles.errorContainer}>
-                <GeistText style={styles.errorText}>
-                  {errors['houseTariff.organization_id']}
-                </GeistText>
-              </View>
             )}
           </FormSection>
 
