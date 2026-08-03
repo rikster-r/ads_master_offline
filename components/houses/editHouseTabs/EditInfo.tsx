@@ -199,7 +199,11 @@ const EditHouseInfo = ({ setHasUnsavedChanges }: Props) => {
       await queueOperation({
         primaryEntity: { type: 'house', localId: house.local_id },
         affectedEntities: [
-          { type: 'house', localId: house.local_id },
+          {
+            type: 'house',
+            localId: house.local_id,
+            ...(house.id ? { baseUpdatedAt: house.updated_at } : {}),
+          },
           ...(house.organization_local_id
             ? [{ type: 'organization' as const, localId: house.organization_local_id }]
             : []),
