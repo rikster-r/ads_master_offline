@@ -19,20 +19,21 @@ import {
 } from 'react-native';
 import PagerView from 'react-native-pager-view';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { removeHouseLocally } from '@/sync/refreshEntity';
+import { queueOperation } from '@/sync/queueOperation';
+import { removeHouseCascade } from '@/db/repositories/housesRepository';
 
 const HouseDetailPage = () => {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { token, user } = useUser();
+  const { user } = useUser();
   const admin = !!user && isAdmin(user);
     const viewer = !!user && isViewer(user);
     const canViewFullInfo = admin || viewer;
   const [activeTab, setActiveTab] = useState('info');
   const pagerRef = useRef<PagerView>(null);
 
-  const { error, isLoading, mutate: mutateHouse } = useHouseDetails(id);
+  const { house, error, isLoading, mutate: mutateHouse } = useHouseDetails(id);
 
   const tabs = useMemo(
     () => [
@@ -73,29 +74,19 @@ const HouseDetailPage = () => {
         text: 'Удалить',
         style: 'destructive',
         onPress: async () => {
+          if (!house) return;
+
           try {
-            const response = await fetch(
-              `${process.env.EXPO_PUBLIC_API_URL}/houses/${id}`,
-              {
-                method: 'DELETE',
-                headers: {
-                  Authorization: `Bearer ${token}`,
-                  'Content-Type': 'application/json',
-                },
+            await queueOperation({
+              primaryEntity: { type: 'house', localId: house.local_id },
+              affectedEntities: [{ type: 'house', localId: house.local_id }],
+              method: 'DELETE',
+              endpointTemplate: `/houses/${house.local_id}`,
+              body: {},
+              applyLocally: async (db) => {
+                await removeHouseCascade(db, house.local_id);
               },
-            );
-
-            if (!response.ok) {
-              const errorData = await response.json();
-              console.error('Delete failed:', errorData);
-              throw new Error('Failed to delete house');
-            }
-
-            try {
-              await removeHouseLocally(parseInt(id, 10));
-            } catch (refreshError) {
-              console.error('Failed to refresh local cache:', refreshError);
-            }
+            });
             router.back();
           } catch (err) {
             Alert.alert('Ошибка', 'Не удалось удалить дом. Попробуйте снова.');
