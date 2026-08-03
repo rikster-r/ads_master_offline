@@ -926,4 +926,60 @@ describe('pushQueue', () => {
       op2Refs.find((r) => r.type === 'house' && r.localId === 'h-uuid')?.baseUpdatedAt,
     ).toBe('T1');
   });
+
+  it('on 2xx for a house op: in a sibling with a MULTI-ref affected_entities (e.g. a composite house+organization op), only the house ref gets its baseUpdatedAt refreshed — the organization ref is left byte-for-byte untouched', async () => {
+    const state = createFakeState();
+    state.houses.set('h-uuid', {
+      local_id: 'h-uuid',
+      server_id: 42,
+      dirty: 1,
+      server_updated_at: 'T0',
+    });
+    state.pendingOperations.push(
+      makeOp({
+        id: 1,
+        created_at: 'A',
+        endpoint_template: '/houses/h-uuid/info',
+        primary_entity_type: 'house',
+        primary_entity_local_id: 'h-uuid',
+        affected_entities: JSON.stringify([
+          { type: 'house', localId: 'h-uuid', baseUpdatedAt: 'T0' },
+        ]),
+      }),
+      makeOp({
+        id: 2,
+        created_at: 'B',
+        endpoint_template: '/houses/h-uuid/organization',
+        primary_entity_type: 'house',
+        primary_entity_local_id: 'h-uuid',
+        affected_entities: JSON.stringify([
+          { type: 'house', localId: 'h-uuid', baseUpdatedAt: 'T1' },
+          { type: 'organization', localId: 'org-uuid' },
+        ]),
+      }),
+    );
+    const db = createFakeDb(state);
+    setupModules(db, 'token');
+
+    const httpClient = require('./httpClient');
+    httpClient.apiPutJson
+      // op 1 succeeds and reports the house's new updated_at...
+      .mockResolvedValueOnce({ ok: true, data: { updated_at: 'T2' } })
+      // ...op 2 (the composite house+organization sibling) hits a network
+      // error next in the same pass, so it stays pending for us to inspect.
+      .mockResolvedValueOnce({ ok: false, kind: 'network', error: 'Сетевая ошибка' });
+
+    const { pushQueue } = require('./pushQueue');
+    await pushQueue();
+
+    expect(state.houses.get('h-uuid')!.server_updated_at).toBe('T2');
+
+    const op2 = state.pendingOperations.find((o) => o.id === 2)!;
+    expect(op2.status).toBe('pending');
+    const op2Refs = JSON.parse(op2.affected_entities) as EntityRef[];
+    expect(op2Refs).toEqual([
+      { type: 'house', localId: 'h-uuid', baseUpdatedAt: 'T2' },
+      { type: 'organization', localId: 'org-uuid' },
+    ]);
+  });
 });
