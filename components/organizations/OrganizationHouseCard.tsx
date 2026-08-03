@@ -3,16 +3,16 @@ import { View, TouchableOpacity, StyleSheet, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { GeistText } from '../GeistText';
 import { useRouter } from 'expo-router';
-import { useUser } from '@/context/currentUser';
+import { queueOperation } from '@/sync/queueOperation';
+import { removeHouseCascade } from '@/db/repositories/housesRepository';
 
 type HouseCardProps = {
-  item: House;
+  item: House & { local_id: string };
   mutateHouses: () => Promise<void>;
 };
 
 const HouseCard: React.FC<HouseCardProps> = ({ item, mutateHouses }) => {
   const router = useRouter();
-  const { token } = useUser();
 
   const handleDeletePress = () => {
     Alert.alert('Удалить дом', 'Вы уверены, что хотите удалить этот дом?', [
@@ -25,22 +25,21 @@ const HouseCard: React.FC<HouseCardProps> = ({ item, mutateHouses }) => {
         style: 'destructive',
         onPress: async () => {
           try {
-            const response = await fetch(
-              `${process.env.EXPO_PUBLIC_API_URL}/houses/${item.id}`,
-              {
-                method: 'DELETE',
-                headers: {
-                  Authorization: `Bearer ${token}`,
-                  'Content-Type': 'application/json',
-                },
-              }
-            );
+            if (!item.local_id) throw new Error('Дом не загружен');
 
-            if (!response.ok) {
-              const errorData = await response.json();
-              console.error('Delete failed:', errorData);
-              throw new Error('Failed to delete house');
-            }
+            await queueOperation({
+              primaryEntity: { type: 'house', localId: item.local_id },
+              affectedEntities: [{ type: 'house', localId: item.local_id }],
+              method: 'DELETE',
+              endpointTemplate: `/houses/${item.local_id}`,
+              // No request body for a DELETE — queueOperation stores
+              // JSON.stringify(body ?? {}) so `undefined` here is safe and
+              // ends up as '{}' in pending_operations.body_json.
+              body: undefined,
+              applyLocally: async (db) => {
+                await removeHouseCascade(db, item.local_id);
+              },
+            });
 
             await mutateHouses();
             router.back();
