@@ -99,6 +99,17 @@ function createFakeDb(state: FakeState): FakeDb {
       return matches[0] ? { status: matches[0].status } : null;
     }
 
+    if (sql.includes('SELECT id FROM pending_operations') && sql.includes("status = 'pending'")) {
+      const [entityType, localId] = params as [EntityType, string];
+      const match = state.pendingOperations.find(
+        (op) =>
+          op.primary_entity_type === entityType &&
+          op.primary_entity_local_id === localId &&
+          op.status === 'pending',
+      );
+      return match ? { id: match.id } : null;
+    }
+
     return null;
   });
 
@@ -299,6 +310,80 @@ describe('pushQueue', () => {
     expect(house.server_id).toBe(99);
   });
 
+  it('on 2xx: does NOT clear dirty when another operation for the same entity is still pending (e.g. EditInfo.tsx + EditExtra.tsx queued offline for the same house)', async () => {
+    const state = createFakeState();
+    state.houses.set('h-1', { local_id: 'h-1', server_id: 10, dirty: 1 });
+    state.pendingOperations.push(
+      makeOp({
+        id: 1,
+        created_at: 'A',
+        endpoint_template: '/houses/h-1/info',
+        primary_entity_type: 'house',
+        primary_entity_local_id: 'h-1',
+        affected_entities: JSON.stringify([{ type: 'house', localId: 'h-1' }]),
+      }),
+      makeOp({
+        id: 2,
+        created_at: 'B',
+        endpoint_template: '/houses/h-1/extra',
+        primary_entity_type: 'house',
+        primary_entity_local_id: 'h-1',
+        affected_entities: JSON.stringify([{ type: 'house', localId: 'h-1' }]),
+      }),
+    );
+    const db = createFakeDb(state);
+    setupModules(db, 'token');
+
+    const httpClient = require('./httpClient');
+    httpClient.apiPutJson
+      // op 1 (EditInfo) succeeds...
+      .mockResolvedValueOnce({ ok: true, data: {} })
+      // ...but op 2 (EditExtra) hits a network error and stays pending —
+      // it must NOT look like the house is fully synced.
+      .mockResolvedValueOnce({ ok: false, kind: 'network', error: 'Сетевая ошибка' });
+
+    const { pushQueue } = require('./pushQueue');
+    await pushQueue();
+
+    expect(state.pendingOperations.find((o) => o.id === 1)).toBeUndefined();
+    expect(state.pendingOperations.find((o) => o.id === 2)?.status).toBe('pending');
+    expect(state.houses.get('h-1')!.dirty).toBe(1);
+  });
+
+  it('on 2xx: clears dirty once the successful operation was the last pending operation remaining for that entity', async () => {
+    const state = createFakeState();
+    state.houses.set('h-1', { local_id: 'h-1', server_id: 10, dirty: 1 });
+    state.pendingOperations.push(
+      makeOp({
+        id: 1,
+        created_at: 'A',
+        endpoint_template: '/houses/h-1/info',
+        primary_entity_type: 'house',
+        primary_entity_local_id: 'h-1',
+        affected_entities: JSON.stringify([{ type: 'house', localId: 'h-1' }]),
+      }),
+      makeOp({
+        id: 2,
+        created_at: 'B',
+        endpoint_template: '/houses/h-1/extra',
+        primary_entity_type: 'house',
+        primary_entity_local_id: 'h-1',
+        affected_entities: JSON.stringify([{ type: 'house', localId: 'h-1' }]),
+      }),
+    );
+    const db = createFakeDb(state);
+    setupModules(db, 'token');
+
+    const httpClient = require('./httpClient');
+    httpClient.apiPutJson.mockResolvedValue({ ok: true, data: {} });
+
+    const { pushQueue } = require('./pushQueue');
+    await pushQueue();
+
+    expect(state.pendingOperations).toHaveLength(0);
+    expect(state.houses.get('h-1')!.dirty).toBe(0);
+  });
+
   it('sends a create (POST) operation even though the entity being created has no server_id yet — its own local_id never appears in its own request, so it must not require self-resolution', async () => {
     const state = createFakeState();
     state.houses.set('h-new', { local_id: 'h-new', server_id: null, dirty: 1 });
@@ -371,7 +456,7 @@ describe('pushQueue', () => {
     const { pushQueue } = require('./pushQueue');
     await pushQueue();
 
-    expect(calls).toEqual(['tx-start', 'dirty', 'server_id', 'delete', 'tx-end']);
+    expect(calls).toEqual(['tx-start', 'server_id', 'delete', 'dirty', 'tx-end']);
   });
 
   it('on 422: marks the operation failed with last_error, and continues to the next operation', async () => {

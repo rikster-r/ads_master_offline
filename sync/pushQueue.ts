@@ -202,17 +202,33 @@ async function runPass(): Promise<void> {
       const table = ENTITY_TABLE[op.primary_entity_type];
       const newServerId = op.method === 'POST' ? (result.data?.id ?? null) : null;
 
-      // Один и тот же приём, что и в queueOperation (Task 14): очистка
-      // dirty, запись server_id и удаление отправленной строки из очереди —
-      // всё в одной транзакции. Если приложение убьют между этими тремя
-      // записями, следующий проход иначе нашёл бы ту же операцию всё ещё
-      // pending, но уже с записанным server_id — и отправил бы тот же POST
-      // повторно, получив либо дубликат сущности на сервере, либо
-      // SQLITE_CONSTRAINT на втором присвоении server_id (колонка UNIQUE).
+      // Тот же приём, что и в queueOperation (Task 14): запись server_id и
+      // удаление отправленной строки из очереди — в одной транзакции. Если
+      // приложение убьют между этими записями, следующий проход иначе нашёл
+      // бы ту же операцию всё ещё pending, но уже с записанным server_id — и
+      // отправил бы тот же POST повторно, получив либо дубликат сущности на
+      // сервере, либо SQLITE_CONSTRAINT на втором присвоении server_id
+      // (колонка UNIQUE).
+      //
+      // dirty очищается ПОСЛЕ удаления текущей строки и только если для той
+      // же сущности (primary_entity_type/primary_entity_local_id) не
+      // осталось ДРУГИХ pending-операций. Без этой проверки успех одной из
+      // нескольких независимо поставленных в очередь операций над одной и
+      // той же сущностью (например, EditInfo.tsx и EditExtra.tsx над одним
+      // домом, поставленные в очередь офлайн одна за другой) безусловно
+      // сбрасывал dirty в 0, хотя вторая операция ещё не отправлена/не
+      // резолвлена (или впоследствии провалится 422) — сущность ложно
+      // выглядела бы "полностью синхронизированной". `status = 'failed'`
+      // сознательно не считается блокирующим здесь: проваленная (422)
+      // операция не находится "в ожидании отправки" — она уже получила
+      // терминальный ответ от сервера и висит в очереди только как
+      // артефакт для будущего Plan 4 UI (просмотр/отмена ошибок), а не как
+      // операция, которая когда-либо будет доотправлена автоматически;
+      // если бы failed тоже блокировал dirty-clear, сущность с любой
+      // 422-историей никогда не смогла бы снова отобразиться как
+      // синхронизированная в Plan 4, даже когда все её актуальные правки
+      // успешно долетели.
       await db.withTransactionAsync(async () => {
-        await db.runAsync(`UPDATE ${table} SET dirty = 0 WHERE local_id = ?;`, [
-          op.primary_entity_local_id,
-        ]);
         if (newServerId != null) {
           await db.runAsync(`UPDATE ${table} SET server_id = ? WHERE local_id = ?;`, [
             newServerId,
@@ -220,6 +236,18 @@ async function runPass(): Promise<void> {
           ]);
         }
         await db.runAsync(`DELETE FROM pending_operations WHERE id = ?;`, [op.id]);
+
+        const otherPending = await db.getFirstAsync<{ id: number }>(
+          `SELECT id FROM pending_operations
+           WHERE primary_entity_type = ? AND primary_entity_local_id = ? AND status = 'pending'
+           LIMIT 1;`,
+          [op.primary_entity_type, op.primary_entity_local_id],
+        );
+        if (!otherPending) {
+          await db.runAsync(`UPDATE ${table} SET dirty = 0 WHERE local_id = ?;`, [
+            op.primary_entity_local_id,
+          ]);
+        }
       });
 
       if (newServerId != null) {
