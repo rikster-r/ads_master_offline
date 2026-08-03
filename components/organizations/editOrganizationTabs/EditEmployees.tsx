@@ -1,6 +1,5 @@
 import CreateEmployeeBottomSheet from '@/components/employees/CreateEmployeeBottomSheet';
 import { GeistText } from '@/components/GeistText';
-import { useUser } from '@/context/currentUser';
 import { useOrganizationDetails } from '@/hooks/useOrganizationDetails';
 import { Ionicons } from '@expo/vector-icons';
 import { BottomSheetModal } from '@gorhom/bottom-sheet';
@@ -17,14 +16,13 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { removeEmployeeLocally } from '@/sync/refreshEntity';
+import { queueOperation } from '@/sync/queueOperation';
 
 export const EditOrgEmployees = () => {
   const { id } = useLocalSearchParams<{ id: string }>();
   const insets = useSafeAreaInsets();
   const [searchQuery, setSearchQuery] = useState('');
   const { employees, isLoading, mutateEmployees } = useOrganizationDetails(id);
-  const { token } = useUser();
   const bottomSheetRef = useRef<BottomSheetModal>(
     null,
   ) as React.RefObject<BottomSheetModal>;
@@ -35,7 +33,7 @@ export const EditOrgEmployees = () => {
     if (searchQuery.trim()) {
       const query = searchQuery.toLowerCase().trim();
       return employees.filter(
-        (employee: Employee) =>
+        (employee: Employee & { local_id: string }) =>
           employee.full_name.toLowerCase().includes(query) ||
           employee.position.toLowerCase().includes(query) ||
           employee.phone.toLowerCase().includes(query),
@@ -49,7 +47,7 @@ export const EditOrgEmployees = () => {
     if (phone) Linking.openURL(`tel:${phone}`);
   };
 
-  const handleDelete = (employeeId: number) => {
+  const handleDelete = (employeeLocalId: string) => {
     Alert.alert(
       'Удалить сотрудника',
       'Вы уверены, что хотите удалить этого сотрудника?',
@@ -60,28 +58,34 @@ export const EditOrgEmployees = () => {
           style: 'destructive',
           onPress: async () => {
             try {
-              const res = await fetch(
-                `${process.env.EXPO_PUBLIC_API_URL}/employees/${employeeId}`,
-                {
-                  method: 'DELETE',
-                  headers: {
-                    Authorization: `Bearer ${token}`,
-                    'Content-Type': 'application/json',
-                  },
+              await queueOperation({
+                primaryEntity: { type: 'employee', localId: employeeLocalId },
+                affectedEntities: [
+                  { type: 'employee', localId: employeeLocalId },
+                ],
+                method: 'DELETE',
+                endpointTemplate: `/employees/${employeeLocalId}`,
+                // No request body for a DELETE — queueOperation stores
+                // JSON.stringify(body ?? {}) so `undefined` here is safe and
+                // ends up as '{}' in pending_operations.body_json.
+                body: undefined,
+                applyLocally: async (db) => {
+                  // Employees are leaf entities — no child tables reference
+                  // them, so no cascade helper is needed here.
+                  await db.runAsync(
+                    'DELETE FROM employees WHERE local_id = ?;',
+                    [employeeLocalId],
+                  );
                 },
-              );
-              if (!res.ok) throw new Error('Delete failed');
-              try {
-                await removeEmployeeLocally(employeeId);
-              } catch (refreshError) {
-                console.error('Failed to refresh local cache:', refreshError);
-              }
+              });
+
               await mutateEmployees();
             } catch (e) {
               Alert.alert(
                 'Ошибка',
                 'Не удалось удалить сотрудника. Попробуйте снова.',
               );
+              console.error('Delete error:', e);
             }
           },
         },
@@ -146,9 +150,9 @@ export const EditOrgEmployees = () => {
           <GeistText weight={600} style={styles.sectionTitle}>
             Сотрудники ({filteredEmployees.length})
           </GeistText>
-          {filteredEmployees.map((employee: Employee, index: number) => (
+          {filteredEmployees.map((employee: Employee & { local_id: string }, index: number) => (
             <View
-              key={employee.id}
+              key={employee.local_id}
               style={[
                 styles.employeeCard,
                 index > 0 && styles.employeeCardWithBorder,
@@ -165,7 +169,7 @@ export const EditOrgEmployees = () => {
                 </View>
                 <TouchableOpacity
                   style={styles.iconButton}
-                  onPress={() => handleDelete(employee.id)}
+                  onPress={() => handleDelete(employee.local_id)}
                   activeOpacity={0.7}
                 >
                   <Ionicons name="trash-outline" size={16} color="#FF3B30" />
