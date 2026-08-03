@@ -345,6 +345,26 @@ describe('pullOrganizationsAndEmployees', () => {
     expect(organizationsRepo.removed).toEqual([]);
   });
 
+  it('does NOT remove a local organization with a null server_id (never synced) even when no pending op protects it', async () => {
+    // An offline-created organization not yet synced has id: null. It's
+    // absent from the server list (of course — it has no server id to match
+    // against), and here deliberately has no pending op referencing it
+    // either, so this exercises the local.id != null guard itself rather
+    // than the pendingKeys protection exercised by the test above.
+    const localOrgs: LocalOrganization[] = [
+      { id: null, name: 'Never Synced', local_id: 'local:ghost' } as unknown as LocalOrganization,
+    ];
+    const organizationsRepo = createFakeOrganizationsRepository(localOrgs);
+    const db = createFakeDb([]);
+    const fetchJson = buildFetchJson({
+      '/organizations': [],
+    });
+
+    await pullOrganizationsAndEmployees({ fetchJson, organizationsRepo, db });
+
+    expect(organizationsRepo.removed).toEqual([]);
+  });
+
   it('includes an employee with a pending op in protectedLocalIds when its organization is being refreshed', async () => {
     const localOrgs: LocalOrganization[] = [
       { id: 1, name: 'Acme', local_id: 'srv:1' },

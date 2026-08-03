@@ -129,7 +129,11 @@ export async function pullOrganizationsAndEmployees(deps: {
   }
 
   for (const local of localOrgs) {
-    if (!serverIds.has(local.id) && !pendingKeys.has(`organization:${local.local_id}`)) {
+    if (
+      local.id != null &&
+      !serverIds.has(local.id) &&
+      !pendingKeys.has(`organization:${local.local_id}`)
+    ) {
       await deps.organizationsRepo.removeByServerId(local.id);
     }
   }
