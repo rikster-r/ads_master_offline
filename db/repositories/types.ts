@@ -29,4 +29,9 @@ export type EntityType = 'house' | 'organization' | 'employee';
 export interface EntityRef {
   type: EntityType;
   localId: string;
+  // Only meaningful for type: 'house' refs where a server_id is already known
+  // (update/delete ops, or a house appearing as a secondary affected entity
+  // in a composite op). Captures houses.server_updated_at at queue time — see
+  // spec "Что уже готово" and "Разрешение конфликтов".
+  baseUpdatedAt?: string;
 }
