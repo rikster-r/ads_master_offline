@@ -1,5 +1,6 @@
 import type { SqlExecutor, EntityRef } from '@/db/repositories/types';
 import type { HousesRepository } from '@/db/repositories/housesRepository';
+import type { OrganizationsRepository } from '@/db/repositories/organizationsRepository';
 
 interface PaginatedHouses {
   data: House[];
@@ -73,6 +74,63 @@ export async function pullHouses(deps: {
           await deps.db.runAsync(`DELETE FROM pending_operations WHERE id = ?;`, [op.id]);
         }
       }
+    }
+  }
+}
+
+// Organizations and employees carry no server updated_at anywhere in the
+// API, so there's no way to tell whether the server's version actually
+// changed since the last pull. Given that, any entity referenced by a
+// pending operation is left completely untouched by Pull — no upsert, no
+// employee replace, no delete — local always wins unconditionally while a
+// pending op exists for it. This is the opposite of pullHouses above, where
+// updated_at lets Pull compare versions and houses are always removed when
+// missing from the server list regardless of pending ops.
+export async function pullOrganizationsAndEmployees(deps: {
+  fetchJson: <T>(path: string) => Promise<T>;
+  organizationsRepo: OrganizationsRepository;
+  db: SqlExecutor;
+}): Promise<void> {
+  const [summaries, localOrgs, pendingKeys] = await Promise.all([
+    deps.fetchJson<Organization[]>('/organizations'),
+    deps.organizationsRepo.getAllSummaries(),
+    getPendingEntityRefKeys(deps.db),
+  ]);
+
+  const serverIds = new Set(summaries.map((s) => s.id));
+
+  for (const summary of summaries) {
+    const local = localOrgs.find((o) => o.id === summary.id);
+    if (local && pendingKeys.has(`organization:${local.local_id}`)) continue; // local always wins
+
+    const detail = await deps.fetchJson<OrganizationDetailed>(`/organizations/${summary.id}`);
+    await deps.organizationsRepo.upsertOrganizationFromServer(detail);
+
+    const employees = await deps.fetchJson<Employee[]>(`/organizations/${summary.id}/employees`);
+
+    // pendingKeys is keyed by LOCAL id, but the server employee list only has
+    // server ids — there's no way to filter the server list directly. Instead
+    // resolve the LOCAL employees already under this org (typed with
+    // local_id, unlike a server-id-keyed lookup) and keep only the ones a
+    // pending op actually references.
+    const localEmployees = local
+      ? await deps.organizationsRepo.getEmployeesByOrganizationLocalId(local.local_id)
+      : [];
+    const protectedLocalIds = new Set(
+      localEmployees
+        .filter((e) => pendingKeys.has(`employee:${e.local_id}`))
+        .map((e) => e.local_id),
+    );
+    await deps.organizationsRepo.replaceEmployeesForOrganizationPreservingPending(
+      summary.id,
+      employees,
+      protectedLocalIds,
+    );
+  }
+
+  for (const local of localOrgs) {
+    if (!serverIds.has(local.id) && !pendingKeys.has(`organization:${local.local_id}`)) {
+      await deps.organizationsRepo.removeByServerId(local.id);
     }
   }
 }

@@ -1,5 +1,6 @@
-import { pullHouses } from './pullSync';
+import { pullHouses, pullOrganizationsAndEmployees } from './pullSync';
 import type { HousesRepository } from '@/db/repositories/housesRepository';
+import type { OrganizationsRepository } from '@/db/repositories/organizationsRepository';
 import type { SqlExecutor, SqlRunResult, EntityRef } from '@/db/repositories/types';
 
 type LocalHouse = House & { local_id: string };
@@ -184,5 +185,217 @@ describe('pullHouses', () => {
 
     expect(housesRepo.removed).toEqual([5]);
     expect(db.deletedIds).toEqual([99]);
+  });
+});
+
+type LocalOrganization = Organization & { local_id: string };
+type LocalEmployee = Employee & { local_id: string };
+
+interface FakeReplaceEmployeesCall {
+  organizationServerId: number;
+  employees: Employee[];
+  protectedLocalIds: Set<string>;
+}
+
+function createFakeOrganizationsRepository(
+  localOrgs: LocalOrganization[],
+  employeesByOrgLocalId: Record<string, LocalEmployee[]> = {},
+): OrganizationsRepository & {
+  upserted: OrganizationDetailed[];
+  removed: number[];
+  replaceEmployeesCalls: FakeReplaceEmployeesCall[];
+} {
+  return {
+    upserted: [],
+    removed: [],
+    replaceEmployeesCalls: [],
+    async getAllSummaries() {
+      return localOrgs;
+    },
+    async getDetailByServerId() {
+      return null;
+    },
+    async getDetailByLocalId() {
+      return null;
+    },
+    async getLocalIdByServerId() {
+      return null;
+    },
+    async getEmployeesByOrganizationServerId() {
+      return [];
+    },
+    async getEmployeesByOrganizationLocalId(organizationLocalId: string) {
+      return employeesByOrgLocalId[organizationLocalId] ?? [];
+    },
+    async upsertOrganizationFromServer(org: OrganizationDetailed) {
+      this.upserted.push(org);
+    },
+    async replaceEmployeesForOrganization() {},
+    async replaceEmployeesForOrganizationPreservingPending(
+      organizationServerId: number,
+      employees: Employee[],
+      protectedLocalIds: Set<string>,
+    ) {
+      this.replaceEmployeesCalls.push({ organizationServerId, employees, protectedLocalIds });
+    },
+    async removeEmployeeByServerId() {},
+    async removeByServerId(serverId: number) {
+      this.removed.push(serverId);
+    },
+  };
+}
+
+describe('pullOrganizationsAndEmployees', () => {
+  it('upserts an organization with no pending op and replaces employees with an empty protected-ids set', async () => {
+    const localOrgs: LocalOrganization[] = [
+      { id: 1, name: 'Acme', local_id: 'srv:1' },
+    ];
+    const organizationsRepo = createFakeOrganizationsRepository(localOrgs);
+    const db = createFakeDb([]);
+    const detail: OrganizationDetailed = {
+      id: 1,
+      name: 'Acme',
+      full_name: null,
+      address: null,
+      phones: [],
+      schedule_id: 1,
+      time_from: '08:00',
+      time_end: '17:00',
+      start_cooperation: '2020-01-01',
+      end_cooperation: null,
+      branch_id: 1,
+      note: null,
+    };
+    const employees: Employee[] = [
+      { id: 10, organization_id: 1, full_name: 'John', position: 'Plumber', phone: '123', note: null },
+    ];
+    const fetchJson = buildFetchJson({
+      '/organizations': [{ id: 1, name: 'Acme' }],
+      '/organizations/1': detail,
+      '/organizations/1/employees': employees,
+    });
+
+    await pullOrganizationsAndEmployees({ fetchJson, organizationsRepo, db });
+
+    expect(organizationsRepo.upserted).toEqual([detail]);
+    expect(organizationsRepo.replaceEmployeesCalls).toEqual([
+      { organizationServerId: 1, employees, protectedLocalIds: new Set() },
+    ]);
+  });
+
+  it('does NOT upsert the organization or replace its employees when a pending op references the organization', async () => {
+    const localOrgs: LocalOrganization[] = [
+      { id: 1, name: 'Acme', local_id: 'srv:1' },
+    ];
+    const organizationsRepo = createFakeOrganizationsRepository(localOrgs);
+    const pendingOps: FakePendingOp[] = [
+      {
+        id: 1,
+        affected_entities: JSON.stringify([
+          { type: 'organization', localId: 'srv:1' } as EntityRef,
+        ]),
+      },
+    ];
+    const db = createFakeDb(pendingOps);
+    const fetchJson = buildFetchJson({
+      '/organizations': [{ id: 1, name: 'Acme' }],
+    });
+
+    await pullOrganizationsAndEmployees({ fetchJson, organizationsRepo, db });
+
+    expect(organizationsRepo.upserted).toEqual([]);
+    expect(organizationsRepo.replaceEmployeesCalls).toEqual([]);
+  });
+
+  it('removes a local organization missing from the server list when no pending op references it', async () => {
+    const localOrgs: LocalOrganization[] = [
+      { id: 7, name: 'Old Org', local_id: 'srv:7' },
+    ];
+    const organizationsRepo = createFakeOrganizationsRepository(localOrgs);
+    const db = createFakeDb([]);
+    const fetchJson = buildFetchJson({
+      '/organizations': [],
+    });
+
+    await pullOrganizationsAndEmployees({ fetchJson, organizationsRepo, db });
+
+    expect(organizationsRepo.removed).toEqual([7]);
+  });
+
+  it('does NOT remove a local organization missing from the server list when a pending op references it', async () => {
+    const localOrgs: LocalOrganization[] = [
+      { id: 7, name: 'Old Org', local_id: 'srv:7' },
+    ];
+    const organizationsRepo = createFakeOrganizationsRepository(localOrgs);
+    const pendingOps: FakePendingOp[] = [
+      {
+        id: 1,
+        affected_entities: JSON.stringify([
+          { type: 'organization', localId: 'srv:7' } as EntityRef,
+        ]),
+      },
+    ];
+    const db = createFakeDb(pendingOps);
+    const fetchJson = buildFetchJson({
+      '/organizations': [],
+    });
+
+    await pullOrganizationsAndEmployees({ fetchJson, organizationsRepo, db });
+
+    expect(organizationsRepo.removed).toEqual([]);
+  });
+
+  it('includes an employee with a pending op in protectedLocalIds when its organization is being refreshed', async () => {
+    const localOrgs: LocalOrganization[] = [
+      { id: 1, name: 'Acme', local_id: 'srv:1' },
+    ];
+    const localEmployees: LocalEmployee[] = [
+      { id: 10, organization_id: 1, full_name: 'John', position: 'Plumber', phone: '123', note: null, local_id: 'local:employee-a' },
+      { id: 11, organization_id: 1, full_name: 'Jane', position: 'Plumber', phone: '456', note: null, local_id: 'srv:11' },
+    ];
+    const organizationsRepo = createFakeOrganizationsRepository(localOrgs, {
+      'srv:1': localEmployees,
+    });
+    const pendingOps: FakePendingOp[] = [
+      {
+        id: 1,
+        affected_entities: JSON.stringify([
+          { type: 'employee', localId: 'local:employee-a' } as EntityRef,
+        ]),
+      },
+    ];
+    const db = createFakeDb(pendingOps);
+    const detail: OrganizationDetailed = {
+      id: 1,
+      name: 'Acme',
+      full_name: null,
+      address: null,
+      phones: [],
+      schedule_id: 1,
+      time_from: '08:00',
+      time_end: '17:00',
+      start_cooperation: '2020-01-01',
+      end_cooperation: null,
+      branch_id: 1,
+      note: null,
+    };
+    const serverEmployees: Employee[] = [
+      { id: 11, organization_id: 1, full_name: 'Jane', position: 'Plumber', phone: '456', note: null },
+    ];
+    const fetchJson = buildFetchJson({
+      '/organizations': [{ id: 1, name: 'Acme' }],
+      '/organizations/1': detail,
+      '/organizations/1/employees': serverEmployees,
+    });
+
+    await pullOrganizationsAndEmployees({ fetchJson, organizationsRepo, db });
+
+    expect(organizationsRepo.replaceEmployeesCalls).toEqual([
+      {
+        organizationServerId: 1,
+        employees: serverEmployees,
+        protectedLocalIds: new Set(['local:employee-a']),
+      },
+    ]);
   });
 });
