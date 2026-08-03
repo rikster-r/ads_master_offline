@@ -140,6 +140,43 @@ export async function pullOrganizationsAndEmployees(deps: {
   }
 }
 
+// By the time this runs, pullHouses (above) has already refreshed any
+// externally-changed house's local server_updated_at (exposed here as
+// getDetailByLocalId(...).updated_at) to match the server -- so "did this
+// house change since a pending op was queued" is answered purely by
+// comparing the op's stored EntityRef.baseUpdatedAt against that current
+// local value, no extra network call needed. A composite op (house +
+// organization refs, say) is dropped in full on a house conflict -- it's one
+// HTTP request, it can't be partially sent. Refs with no baseUpdatedAt
+// (creates, or non-house refs) have nothing to compare and are left alone.
+export async function resolveConflicts(deps: {
+  db: SqlExecutor;
+  housesRepo: HousesRepository;
+  onConflict: (message: string) => void;
+}): Promise<void> {
+  const ops = await deps.db.getAllAsync<{ id: number; affected_entities: string }>(
+    `SELECT id, affected_entities FROM pending_operations WHERE status = 'pending';`,
+    [],
+  );
+
+  for (const op of ops) {
+    const refs = JSON.parse(op.affected_entities) as EntityRef[];
+    const houseRefs = refs.filter((r) => r.type === 'house' && r.baseUpdatedAt);
+    if (houseRefs.length === 0) continue;
+
+    for (const ref of houseRefs) {
+      const house = await deps.housesRepo.getDetailByLocalId(ref.localId);
+      if (house && house.updated_at !== ref.baseUpdatedAt) {
+        await deps.db.runAsync(`DELETE FROM pending_operations WHERE id = ?;`, [op.id]);
+        deps.onConflict(
+          `Изменения по дому ${house.full_address ?? house.city} перезаписаны данными из СРМ`,
+        );
+        break; // whole op dropped, no need to check its other refs
+      }
+    }
+  }
+}
+
 export interface PullSyncDeps {
   fetchJson: <T>(path: string) => Promise<T>;
   db: SqlExecutor;
@@ -152,6 +189,7 @@ export interface PullSyncDeps {
     resourceOrganizations: LookupRepository<ResourceOrganization>;
   };
   syncMetaRepository: SyncMetaRepository;
+  onConflict: (message: string) => void;
 }
 
 const LAST_PULL_COMPLETED_KEY = 'last_pull_completed_at';
@@ -170,6 +208,7 @@ export async function pullSync(deps: PullSyncDeps): Promise<void> {
 
   await pullOrganizationsAndEmployees(deps);
   await pullHouses(deps);
+  await resolveConflicts(deps);
 
   await deps.syncMetaRepository.set(LAST_PULL_COMPLETED_KEY, new Date().toISOString());
 }

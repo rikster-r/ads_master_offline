@@ -1,4 +1,4 @@
-import { pullHouses, pullOrganizationsAndEmployees, pullSync } from './pullSync';
+import { pullHouses, pullOrganizationsAndEmployees, pullSync, resolveConflicts } from './pullSync';
 import type { HousesRepository } from '@/db/repositories/housesRepository';
 import type { OrganizationsRepository } from '@/db/repositories/organizationsRepository';
 import type { SyncMetaRepository } from '@/db/repositories/syncMetaRepository';
@@ -186,6 +186,149 @@ describe('pullHouses', () => {
 
     expect(housesRepo.removed).toEqual([5]);
     expect(db.deletedIds).toEqual([99]);
+  });
+});
+
+type LocalHouseDetail = HouseDetailed & { local_id: string; organization_local_id: string | null };
+
+function createFakeHousesRepositoryWithDetails(
+  detailsByLocalId: Record<string, LocalHouseDetail | null>,
+): HousesRepository & { getDetailCalls: string[] } {
+  const getDetailCalls: string[] = [];
+  return {
+    getDetailCalls,
+    async getAllSummaries() {
+      return [];
+    },
+    async getDetailByServerId() {
+      return null;
+    },
+    async getDetailByLocalId(localId: string) {
+      getDetailCalls.push(localId);
+      return detailsByLocalId[localId] ?? null;
+    },
+    async getSummariesByOrganizationServerId() {
+      return [];
+    },
+    async getSummariesByOrganizationLocalId() {
+      return [];
+    },
+    async upsertFromServer() {},
+    async removeByServerId() {},
+  };
+}
+
+describe('resolveConflicts', () => {
+  it('leaves a pending op untouched when the house ref baseUpdatedAt matches the current local updated_at', async () => {
+    const pendingOps: FakePendingOp[] = [
+      {
+        id: 1,
+        affected_entities: JSON.stringify([
+          { type: 'house', localId: 'srv:5', baseUpdatedAt: '2026-01-01T00:00:00Z' } as EntityRef,
+        ]),
+      },
+    ];
+    const db = createFakeDb(pendingOps);
+    const housesRepo = createFakeHousesRepositoryWithDetails({
+      'srv:5': {
+        id: 5,
+        updated_at: '2026-01-01T00:00:00Z',
+        full_address: 'ул. Ленина, 5',
+        city: 'Город',
+        local_id: 'srv:5',
+        organization_local_id: null,
+      } as LocalHouseDetail,
+    });
+    const onConflict = jest.fn();
+
+    await resolveConflicts({ db, housesRepo, onConflict });
+
+    expect(db.deletedIds).toEqual([]);
+    expect(onConflict).not.toHaveBeenCalled();
+  });
+
+  it('deletes the pending op and notifies (mentioning the address) when the house ref baseUpdatedAt differs from the current local updated_at', async () => {
+    const pendingOps: FakePendingOp[] = [
+      {
+        id: 2,
+        affected_entities: JSON.stringify([
+          { type: 'house', localId: 'srv:5', baseUpdatedAt: '2026-01-01T00:00:00Z' } as EntityRef,
+        ]),
+      },
+    ];
+    const db = createFakeDb(pendingOps);
+    const housesRepo = createFakeHousesRepositoryWithDetails({
+      'srv:5': {
+        id: 5,
+        updated_at: '2026-03-01T00:00:00Z',
+        full_address: 'ул. Ленина, 5',
+        city: 'Город',
+        local_id: 'srv:5',
+        organization_local_id: null,
+      } as LocalHouseDetail,
+    });
+    const onConflict = jest.fn();
+
+    await resolveConflicts({ db, housesRepo, onConflict });
+
+    expect(db.deletedIds).toEqual([2]);
+    expect(onConflict).toHaveBeenCalledTimes(1);
+    expect(onConflict.mock.calls[0][0]).toContain('ул. Ленина, 5');
+  });
+
+  it('drops the whole composite op (house + organization refs) when only the house ref conflicts', async () => {
+    const pendingOps: FakePendingOp[] = [
+      {
+        id: 3,
+        affected_entities: JSON.stringify([
+          { type: 'house', localId: 'srv:5', baseUpdatedAt: '2026-01-01T00:00:00Z' } as EntityRef,
+          { type: 'organization', localId: 'srv:1' } as EntityRef,
+        ]),
+      },
+    ];
+    const db = createFakeDb(pendingOps);
+    const housesRepo = createFakeHousesRepositoryWithDetails({
+      'srv:5': {
+        id: 5,
+        updated_at: '2026-03-01T00:00:00Z',
+        full_address: 'ул. Ленина, 5',
+        city: 'Город',
+        local_id: 'srv:5',
+        organization_local_id: null,
+      } as LocalHouseDetail,
+    });
+    const onConflict = jest.fn();
+
+    await resolveConflicts({ db, housesRepo, onConflict });
+
+    expect(db.deletedIds).toEqual([3]);
+    expect(onConflict).toHaveBeenCalledTimes(1);
+  });
+
+  it('never drops and never compares an op with no house ref, or a house ref with no baseUpdatedAt (create)', async () => {
+    const pendingOps: FakePendingOp[] = [
+      {
+        id: 4,
+        affected_entities: JSON.stringify([
+          { type: 'organization', localId: 'srv:1' } as EntityRef,
+        ]),
+      },
+      {
+        id: 5,
+        affected_entities: JSON.stringify([
+          { type: 'house', localId: 'local:new-house' } as EntityRef, // create: no baseUpdatedAt
+        ]),
+      },
+    ];
+    const db = createFakeDb(pendingOps);
+    const housesRepo = createFakeHousesRepositoryWithDetails({});
+    const onConflict = jest.fn();
+
+    await resolveConflicts({ db, housesRepo, onConflict });
+
+    expect(db.deletedIds).toEqual([]);
+    expect(onConflict).not.toHaveBeenCalled();
+    expect(housesRepo.getDetailCalls).toEqual([]);
   });
 });
 
@@ -457,6 +600,7 @@ function createFakeSyncMetaRepository(
 describe('pullSync', () => {
   it('refreshes lookups, pulls organizations before houses, and sets last_pull_completed_at last', async () => {
     const callOrder: string[] = [];
+    const conflictMessages: string[] = [];
 
     const branches: Branch[] = [{ id: 1, name: 'Branch 1' }];
     const schedules: Schedule[] = [
@@ -503,8 +647,35 @@ describe('pullSync', () => {
     const housesRepo = createFakeHousesRepository(localHouses);
     const houseDetail: HouseDetailed = { id: 5, updated_at: '2026-02-01T00:00:00Z' } as HouseDetailed;
 
-    const db = createFakeDb([]);
+    // Pending op on house srv:5 whose baseUpdatedAt is stale relative to what
+    // Pull just learned (2026-02-01) -- this is resolveConflicts's own input,
+    // deliberately conflicting so its callback (the marker below) actually
+    // fires, proving resolveConflicts runs (not just that it's a no-op call)
+    // in its correct place: after houses, before syncMeta.
+    const pendingOps: FakePendingOp[] = [
+      {
+        id: 42,
+        affected_entities: JSON.stringify([
+          { type: 'house', localId: 'srv:5', baseUpdatedAt: '2026-01-01T00:00:00Z' } as EntityRef,
+        ]),
+      },
+    ];
+    const db = createFakeDb(pendingOps);
+    housesRepo.getDetailByLocalId = async (localId: string) => {
+      if (localId !== 'srv:5') return null;
+      return {
+        id: 5,
+        updated_at: '2026-02-01T00:00:00Z',
+        full_address: 'ул. Тестовая, 5',
+        local_id: 'srv:5',
+        organization_local_id: null,
+      } as HouseDetailed & { local_id: string; organization_local_id: string | null };
+    };
     const syncMetaRepository = createFakeSyncMetaRepository(() => callOrder.push('syncMeta'));
+    const onConflict = (message: string) => {
+      callOrder.push('resolveConflicts');
+      conflictMessages.push(message);
+    };
 
     const responses: Record<string, unknown> = {
       '/branches': branches,
@@ -539,6 +710,7 @@ describe('pullSync', () => {
         resourceOrganizations: resourceOrganizationsRepo,
       },
       syncMetaRepository,
+      onConflict,
     });
 
     expect(branchesRepo.replaceAllCalls).toEqual([branches]);
@@ -562,10 +734,17 @@ describe('pullSync', () => {
     );
     const lastLookupIndex = Math.max(...lookupCalls.map((call) => callOrder.indexOf(call)));
     expect(callOrder.indexOf('organizations')).toBeGreaterThan(lastLookupIndex);
-    expect(callOrder.slice(-3)).toEqual(['organizations', 'houses', 'syncMeta']);
+    expect(callOrder.slice(-4)).toEqual(['organizations', 'houses', 'resolveConflicts', 'syncMeta']);
 
     expect(organizationsRepo.upserted).toEqual([orgDetail]);
     expect(housesRepo.upserted.map((h) => h.id)).toEqual([5]);
+
+    // resolveConflicts ran and actually did something (dropped the stale
+    // pending op and notified) -- not just present as a no-op call in the
+    // ordering.
+    expect(db.deletedIds).toEqual([42]);
+    expect(conflictMessages).toHaveLength(1);
+    expect(conflictMessages[0]).toContain('ул. Тестовая, 5');
 
     expect(syncMetaRepository.setCalls).toHaveLength(1);
     expect(syncMetaRepository.setCalls[0].key).toBe('last_pull_completed_at');
