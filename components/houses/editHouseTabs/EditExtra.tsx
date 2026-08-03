@@ -121,7 +121,13 @@ const HouseEditExtrasScreen = ({ setHasUnsavedChanges }: Props) => {
 
       await queueOperation({
         primaryEntity: { type: 'house', localId: house.local_id },
-        affectedEntities: [{ type: 'house', localId: house.local_id }],
+        affectedEntities: [
+          {
+            type: 'house',
+            localId: house.local_id,
+            ...(house.id ? { baseUpdatedAt: house.updated_at } : {}),
+          },
+        ],
         method: 'PUT',
         endpointTemplate: `/houses/${house.local_id}/extra`,
         body: {
