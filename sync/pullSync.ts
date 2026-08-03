@@ -1,0 +1,78 @@
+import type { SqlExecutor, EntityRef } from '@/db/repositories/types';
+import type { HousesRepository } from '@/db/repositories/housesRepository';
+
+interface PaginatedHouses {
+  data: House[];
+  meta: { current_page: number; last_page: number };
+}
+
+async function fetchAllHouseSummaries(
+  fetchJson: <T>(path: string) => Promise<T>,
+): Promise<House[]> {
+  const first = await fetchJson<PaginatedHouses>('/houses?per_page=100&page=1');
+  const results = [...first.data];
+  for (let page = 2; page <= first.meta.last_page; page++) {
+    const next = await fetchJson<PaginatedHouses>(`/houses?per_page=100&page=${page}`);
+    results.push(...next.data);
+  }
+  return results;
+}
+
+// Every entity mentioned in ANY 'pending' operation's affected_entities,
+// keyed "type:localId" — not just each op's primary entity. A house can be a
+// secondary affected entity (a composite op elsewhere in the codebase) and
+// still needs protecting from Pull's "missing from list = deleted" rule
+// (used by a LATER task for organizations/employees — houses deliberately do
+// NOT use this to gate their own deletion; see the note above).
+export async function getPendingEntityRefKeys(db: SqlExecutor): Promise<Set<string>> {
+  const rows = await db.getAllAsync<{ affected_entities: string }>(
+    `SELECT affected_entities FROM pending_operations WHERE status = 'pending';`,
+    [],
+  );
+  const keys = new Set<string>();
+  for (const row of rows) {
+    const refs = JSON.parse(row.affected_entities) as EntityRef[];
+    for (const ref of refs) keys.add(`${ref.type}:${ref.localId}`);
+  }
+  return keys;
+}
+
+export async function pullHouses(deps: {
+  fetchJson: <T>(path: string) => Promise<T>;
+  housesRepo: HousesRepository;
+  db: SqlExecutor;
+}): Promise<void> {
+  const [summaries, localHouses] = await Promise.all([
+    fetchAllHouseSummaries(deps.fetchJson),
+    deps.housesRepo.getAllSummaries(),
+  ]);
+
+  const localByServerId = new Map(
+    localHouses.filter((h) => h.id != null).map((h) => [h.id, h]),
+  );
+
+  for (const summary of summaries) {
+    const local = localByServerId.get(summary.id);
+    if (!local || local.updated_at !== summary.updated_at) {
+      const detail = await deps.fetchJson<HouseDetailed>(`/houses/${summary.id}`);
+      await deps.housesRepo.upsertFromServer(detail);
+    }
+  }
+
+  const serverIds = new Set(summaries.map((s) => s.id));
+  for (const local of localHouses) {
+    if (local.id != null && !serverIds.has(local.id)) {
+      await deps.housesRepo.removeByServerId(local.id);
+      const ops = await deps.db.getAllAsync<{ id: number; affected_entities: string }>(
+        `SELECT id, affected_entities FROM pending_operations WHERE status = 'pending';`,
+        [],
+      );
+      for (const op of ops) {
+        const refs = JSON.parse(op.affected_entities) as EntityRef[];
+        if (refs.some((r) => r.type === 'house' && r.localId === local.local_id)) {
+          await deps.db.runAsync(`DELETE FROM pending_operations WHERE id = ?;`, [op.id]);
+        }
+      }
+    }
+  }
+}
