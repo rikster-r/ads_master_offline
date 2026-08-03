@@ -128,6 +128,11 @@ const AddEmployeeBottomSheet = ({ bottomSheetRef, onClose, mutate }: Props) => {
         },
       });
 
+      // Do NOT add a refreshOrganizationFromServer (or similar) call here.
+      // organizationsRepository.replaceEmployeesForOrganization does an
+      // unconditional DELETE + reinsert-from-server-list for this
+      // organization's employees; calling it before this employee has been
+      // pushed would delete the row just inserted above.
       await mutate();
       resetForm();
       onClose();
