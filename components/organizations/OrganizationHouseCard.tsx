@@ -31,6 +31,7 @@ const HouseCard: React.FC<HouseCardProps> = ({ item, mutateHouses }) => {
         applyLocally: async (db) => {
           await removeHouseCascade(db, item.local_id);
         },
+        baseUpdatedAt: item.id ? item.updated_at : undefined,
       };
     }, async () => {
       await mutateHouses();

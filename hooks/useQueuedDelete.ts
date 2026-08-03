@@ -31,6 +31,7 @@ export interface QueuedDeleteTarget {
   localId: string;
   endpointTemplate: string;
   applyLocally: (db: SqlExecutor) => Promise<void>;
+  baseUpdatedAt?: string;
 }
 
 export interface UseQueuedDeleteResult {
@@ -57,12 +58,18 @@ export function useQueuedDelete(
           style: 'destructive',
           onPress: async () => {
             try {
-              const { localId, endpointTemplate, applyLocally } =
+              const { localId, endpointTemplate, applyLocally, baseUpdatedAt } =
                 resolveTarget();
 
               await queueOperation({
                 primaryEntity: { type: entityType, localId },
-                affectedEntities: [{ type: entityType, localId }],
+                affectedEntities: [
+                  {
+                    type: entityType,
+                    localId,
+                    ...(baseUpdatedAt ? { baseUpdatedAt } : {}),
+                  },
+                ],
                 method: 'DELETE',
                 endpointTemplate,
                 // No request body for a DELETE — queueOperation stores

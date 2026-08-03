@@ -83,6 +83,7 @@ const HouseDetailPage = () => {
         applyLocally: async (db) => {
           await removeHouseCascade(db, house.local_id);
         },
+        baseUpdatedAt: house.id ? house.updated_at : undefined,
       };
     }, () => router.back());
   };

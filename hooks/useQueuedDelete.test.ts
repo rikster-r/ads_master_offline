@@ -113,6 +113,34 @@ describe('useQueuedDelete', () => {
     expect(onSuccess).toHaveBeenCalledTimes(1);
   });
 
+  it('includes baseUpdatedAt in affectedEntities when resolveTarget returns one', async () => {
+    const onSuccess = jest.fn();
+    const targetWithBaseUpdatedAt: QueuedDeleteTarget = {
+      ...validTarget,
+      baseUpdatedAt: '2026-07-01T12:00:00.000Z',
+    };
+    confirmDelete(() => targetWithBaseUpdatedAt, onSuccess);
+
+    await act(async () => {
+      await destructivePress()();
+    });
+
+    expect(mockedQueueOperation).toHaveBeenCalledWith({
+      primaryEntity: { type: 'house', localId: 'h-1' },
+      affectedEntities: [
+        {
+          type: 'house',
+          localId: 'h-1',
+          baseUpdatedAt: '2026-07-01T12:00:00.000Z',
+        },
+      ],
+      method: 'DELETE',
+      endpointTemplate: '/houses/h-1',
+      body: undefined,
+      applyLocally: targetWithBaseUpdatedAt.applyLocally,
+    });
+  });
+
   it('does not call queueOperation or onSuccess, and shows the generic failure alert, when resolveTarget throws (entity not loaded guard)', async () => {
     const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
     const onSuccess = jest.fn();

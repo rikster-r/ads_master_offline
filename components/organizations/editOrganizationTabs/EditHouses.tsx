@@ -45,16 +45,17 @@ export const EditOrgHouses = () => {
     return houses;
   }, [searchQuery, houses]);
 
-  const handleDelete = (houseLocalId: string) => {
+  const handleDelete = (house: House & { local_id: string }) => {
     confirmDelete(() => {
-      if (!houseLocalId) throw new Error('Дом не загружен');
+      if (!house.local_id) throw new Error('Дом не загружен');
 
       return {
-        localId: houseLocalId,
-        endpointTemplate: `/houses/${houseLocalId}`,
+        localId: house.local_id,
+        endpointTemplate: `/houses/${house.local_id}`,
         applyLocally: async (db) => {
-          await removeHouseCascade(db, houseLocalId);
+          await removeHouseCascade(db, house.local_id);
         },
+        baseUpdatedAt: house.id ? house.updated_at : undefined,
       };
     }, () => mutateHouses());
   };
@@ -167,7 +168,7 @@ export const EditOrgHouses = () => {
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={styles.iconButton}
-                  onPress={() => handleDelete(house.local_id)}
+                  onPress={() => handleDelete(house)}
                 >
                   <Ionicons name="trash-outline" size={16} color="#FF3B30" />
                 </TouchableOpacity>
