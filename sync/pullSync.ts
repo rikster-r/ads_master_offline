@@ -1,6 +1,7 @@
-import type { SqlExecutor, EntityRef } from '@/db/repositories/types';
+import type { SqlExecutor, EntityRef, LookupRepository } from '@/db/repositories/types';
 import type { HousesRepository } from '@/db/repositories/housesRepository';
 import type { OrganizationsRepository } from '@/db/repositories/organizationsRepository';
+import type { SyncMetaRepository } from '@/db/repositories/syncMetaRepository';
 
 interface PaginatedHouses {
   data: House[];
@@ -137,4 +138,38 @@ export async function pullOrganizationsAndEmployees(deps: {
       await deps.organizationsRepo.removeByServerId(local.id);
     }
   }
+}
+
+export interface PullSyncDeps {
+  fetchJson: <T>(path: string) => Promise<T>;
+  db: SqlExecutor;
+  housesRepo: HousesRepository;
+  organizationsRepo: OrganizationsRepository;
+  lookupRepositories: {
+    branches: LookupRepository<Branch>;
+    schedules: LookupRepository<Schedule>;
+    addressTypes: LookupRepository<AddressType>;
+    resourceOrganizations: LookupRepository<ResourceOrganization>;
+  };
+  syncMetaRepository: SyncMetaRepository;
+}
+
+const LAST_PULL_COMPLETED_KEY = 'last_pull_completed_at';
+
+export async function pullSync(deps: PullSyncDeps): Promise<void> {
+  const [branches, schedules, addressTypes, resourceOrganizations] = await Promise.all([
+    deps.fetchJson<Branch[]>('/branches'),
+    deps.fetchJson<Schedule[]>('/schedules'),
+    deps.fetchJson<AddressType[]>('/address-types'),
+    deps.fetchJson<ResourceOrganization[]>('/resource-organizations'),
+  ]);
+  await deps.lookupRepositories.branches.replaceAll(branches);
+  await deps.lookupRepositories.schedules.replaceAll(schedules);
+  await deps.lookupRepositories.addressTypes.replaceAll(addressTypes);
+  await deps.lookupRepositories.resourceOrganizations.replaceAll(resourceOrganizations);
+
+  await pullOrganizationsAndEmployees(deps);
+  await pullHouses(deps);
+
+  await deps.syncMetaRepository.set(LAST_PULL_COMPLETED_KEY, new Date().toISOString());
 }

@@ -1,7 +1,8 @@
-import { pullHouses, pullOrganizationsAndEmployees } from './pullSync';
+import { pullHouses, pullOrganizationsAndEmployees, pullSync } from './pullSync';
 import type { HousesRepository } from '@/db/repositories/housesRepository';
 import type { OrganizationsRepository } from '@/db/repositories/organizationsRepository';
-import type { SqlExecutor, SqlRunResult, EntityRef } from '@/db/repositories/types';
+import type { SyncMetaRepository } from '@/db/repositories/syncMetaRepository';
+import type { SqlExecutor, SqlRunResult, EntityRef, LookupRepository } from '@/db/repositories/types';
 
 type LocalHouse = House & { local_id: string };
 
@@ -417,5 +418,128 @@ describe('pullOrganizationsAndEmployees', () => {
         protectedLocalIds: new Set(['local:employee-a']),
       },
     ]);
+  });
+});
+
+function createFakeLookupRepository<T>(
+  items: T[],
+): LookupRepository<T> & { replaceAllCalls: T[][] } {
+  return {
+    replaceAllCalls: [],
+    async getAll() {
+      return items;
+    },
+    async replaceAll(newItems: T[]) {
+      this.replaceAllCalls.push(newItems);
+    },
+  };
+}
+
+function createFakeSyncMetaRepository(): SyncMetaRepository & {
+  setCalls: Array<{ key: string; value: string }>;
+} {
+  return {
+    setCalls: [],
+    async get() {
+      return null;
+    },
+    async set(key: string, value: string) {
+      this.setCalls.push({ key, value });
+    },
+  };
+}
+
+describe('pullSync', () => {
+  it('refreshes lookups, pulls organizations before houses, and sets last_pull_completed_at last', async () => {
+    const callOrder: string[] = [];
+
+    const branches: Branch[] = [{ id: 1, name: 'Branch 1' }];
+    const schedules: Schedule[] = [
+      { id: 1, working: 1, day_off: 0, start_time: '08:00', end_time: '17:00' },
+    ];
+    const addressTypes: AddressType[] = [{ id: 1, name: 'Type 1' }];
+    const resourceOrganizations: ResourceOrganization[] = [{ id: 1, name: 'Resource Org 1' }];
+
+    const branchesRepo = createFakeLookupRepository<Branch>([]);
+    const schedulesRepo = createFakeLookupRepository<Schedule>([]);
+    const addressTypesRepo = createFakeLookupRepository<AddressType>([]);
+    const resourceOrganizationsRepo = createFakeLookupRepository<ResourceOrganization>([]);
+
+    const localOrgs: LocalOrganization[] = [
+      { id: 1, name: 'Acme', local_id: 'srv:1' },
+    ];
+    const organizationsRepo = createFakeOrganizationsRepository(localOrgs);
+    const orgDetail: OrganizationDetailed = {
+      id: 1,
+      name: 'Acme',
+      full_name: null,
+      address: null,
+      phones: [],
+      schedule_id: 1,
+      time_from: '08:00',
+      time_end: '17:00',
+      start_cooperation: '2020-01-01',
+      end_cooperation: null,
+      branch_id: 1,
+      note: null,
+    };
+
+    const localHouses: LocalHouse[] = [
+      { id: 5, updated_at: '2026-01-01T00:00:00Z', local_id: 'srv:5' } as LocalHouse,
+    ];
+    const housesRepo = createFakeHousesRepository(localHouses);
+    const houseDetail: HouseDetailed = { id: 5, updated_at: '2026-02-01T00:00:00Z' } as HouseDetailed;
+
+    const db = createFakeDb([]);
+    const syncMetaRepository = createFakeSyncMetaRepository();
+
+    const responses: Record<string, unknown> = {
+      '/branches': branches,
+      '/schedules': schedules,
+      '/address-types': addressTypes,
+      '/resource-organizations': resourceOrganizations,
+      '/organizations': [{ id: 1, name: 'Acme' }],
+      '/organizations/1': orgDetail,
+      '/organizations/1/employees': [],
+      '/houses?per_page=100&page=1': {
+        data: [{ id: 5, updated_at: '2026-02-01T00:00:00Z' }],
+        meta: { current_page: 1, last_page: 1 },
+      },
+      '/houses/5': houseDetail,
+    };
+    const fetchJson = async <T,>(path: string): Promise<T> => {
+      if (!(path in responses)) throw new Error(`Unexpected path in test: ${path}`);
+      if (path === '/organizations') callOrder.push('organizations');
+      if (path === '/houses?per_page=100&page=1') callOrder.push('houses');
+      return responses[path] as T;
+    };
+
+    await pullSync({
+      fetchJson,
+      db,
+      housesRepo,
+      organizationsRepo,
+      lookupRepositories: {
+        branches: branchesRepo,
+        schedules: schedulesRepo,
+        addressTypes: addressTypesRepo,
+        resourceOrganizations: resourceOrganizationsRepo,
+      },
+      syncMetaRepository,
+    });
+
+    expect(branchesRepo.replaceAllCalls).toEqual([branches]);
+    expect(schedulesRepo.replaceAllCalls).toEqual([schedules]);
+    expect(addressTypesRepo.replaceAllCalls).toEqual([addressTypes]);
+    expect(resourceOrganizationsRepo.replaceAllCalls).toEqual([resourceOrganizations]);
+
+    expect(callOrder).toEqual(['organizations', 'houses']);
+
+    expect(organizationsRepo.upserted).toEqual([orgDetail]);
+    expect(housesRepo.upserted.map((h) => h.id)).toEqual([5]);
+
+    expect(syncMetaRepository.setCalls).toHaveLength(1);
+    expect(syncMetaRepository.setCalls[0].key).toBe('last_pull_completed_at');
+    expect(() => new Date(syncMetaRepository.setCalls[0].value).toISOString()).not.toThrow();
   });
 });
