@@ -5,7 +5,6 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   ScrollView,
   StyleSheet,
   TextInput,
@@ -13,8 +12,8 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { queueOperation } from '@/sync/queueOperation';
 import { removeHouseCascade } from '@/db/repositories/housesRepository';
+import { useQueuedDelete } from '@/hooks/useQueuedDelete';
 
 export const EditOrgHouses = () => {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -22,6 +21,13 @@ export const EditOrgHouses = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const { houses, isLoading, mutateHouses } = useOrganizationDetails(id);
   const router = useRouter();
+
+  const { confirmDelete } = useQueuedDelete({
+    entityType: 'house',
+    confirmTitle: 'Удалить дом',
+    confirmMessage: 'Вы уверены, что хотите удалить этот дом?',
+    failureMessage: 'Не удалось удалить дом. Попробуйте снова.',
+  });
 
   const filteredHouses = useMemo(() => {
     if (!houses) return [];
@@ -40,37 +46,17 @@ export const EditOrgHouses = () => {
   }, [searchQuery, houses]);
 
   const handleDelete = (houseLocalId: string) => {
-    Alert.alert('Удалить дом', 'Вы уверены, что хотите удалить этот дом?', [
-      { text: 'Отмена', style: 'cancel' },
-      {
-        text: 'Удалить',
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            if (!houseLocalId) throw new Error('Дом не загружен');
+    confirmDelete(() => {
+      if (!houseLocalId) throw new Error('Дом не загружен');
 
-            await queueOperation({
-              primaryEntity: { type: 'house', localId: houseLocalId },
-              affectedEntities: [{ type: 'house', localId: houseLocalId }],
-              method: 'DELETE',
-              endpointTemplate: `/houses/${houseLocalId}`,
-              // No request body for a DELETE — queueOperation stores
-              // JSON.stringify(body ?? {}) so `undefined` here is safe and
-              // ends up as '{}' in pending_operations.body_json.
-              body: undefined,
-              applyLocally: async (db) => {
-                await removeHouseCascade(db, houseLocalId);
-              },
-            });
-
-            await mutateHouses();
-          } catch (err) {
-            Alert.alert('Ошибка', 'Не удалось удалить дом. Попробуйте снова.');
-            console.error('Delete error:', err);
-          }
+      return {
+        localId: houseLocalId,
+        endpointTemplate: `/houses/${houseLocalId}`,
+        applyLocally: async (db) => {
+          await removeHouseCascade(db, houseLocalId);
         },
-      },
-    ]);
+      };
+    }, () => mutateHouses());
   };
 
   if (isLoading) {

@@ -12,15 +12,14 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   StyleSheet,
   TouchableOpacity,
   View,
 } from 'react-native';
 import PagerView from 'react-native-pager-view';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { queueOperation } from '@/sync/queueOperation';
 import { removeOrganizationCascade } from '@/db/repositories/organizationsRepository';
+import { useQueuedDelete } from '@/hooks/useQueuedDelete';
 
 const tabs = [
   { key: 'info', label: 'Инфо' },
@@ -39,6 +38,13 @@ const OrganizationDetailPage = () => {
 
   const { organization, isLoading, error, mutateOrganization } = useOrganizationDetails(id);
 
+  const { confirmDelete } = useQueuedDelete({
+    entityType: 'organization',
+    confirmTitle: 'Удалить организацию',
+    confirmMessage: 'Вы уверены, что хотите удалить эту организацию?',
+    failureMessage: 'Не удалось удалить организацию. Попробуйте снова.',
+  });
+
   const handleTabChange = useCallback((tab: string) => {
     setActiveTab(tab);
     const index = tabs.findIndex((t) => t.key === tab);
@@ -54,43 +60,17 @@ const OrganizationDetailPage = () => {
   };
 
   const handleDelete = () => {
-    Alert.alert(
-      'Удалить организацию',
-      'Вы уверены, что хотите удалить эту организацию?',
-      [
-        { text: 'Отмена', style: 'cancel' },
-        {
-          text: 'Удалить',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              if (!organization) throw new Error('Организация не загружена');
+    confirmDelete(() => {
+      if (!organization) throw new Error('Организация не загружена');
 
-              await queueOperation({
-                primaryEntity: { type: 'organization', localId: organization.local_id },
-                affectedEntities: [{ type: 'organization', localId: organization.local_id }],
-                method: 'DELETE',
-                endpointTemplate: `/organizations/${organization.local_id}`,
-                // No request body for a DELETE — queueOperation stores
-                // JSON.stringify(body ?? {}) so `undefined` here is safe and
-                // ends up as '{}' in pending_operations.body_json.
-                body: undefined,
-                applyLocally: async (db) => {
-                  await removeOrganizationCascade(db, organization.local_id);
-                },
-              });
-              router.back();
-            } catch (err) {
-              Alert.alert(
-                'Ошибка',
-                'Не удалось удалить организацию. Попробуйте снова.',
-              );
-              console.error('Delete error:', err);
-            }
-          },
+      return {
+        localId: organization.local_id,
+        endpointTemplate: `/organizations/${organization.local_id}`,
+        applyLocally: async (db) => {
+          await removeOrganizationCascade(db, organization.local_id);
         },
-      ],
-    );
+      };
+    }, () => router.back());
   };
 
   if (isLoading) {

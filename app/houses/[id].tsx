@@ -12,15 +12,14 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   StyleSheet,
   TouchableOpacity,
   View,
 } from 'react-native';
 import PagerView from 'react-native-pager-view';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { queueOperation } from '@/sync/queueOperation';
 import { removeHouseCascade } from '@/db/repositories/housesRepository';
+import { useQueuedDelete } from '@/hooks/useQueuedDelete';
 
 const HouseDetailPage = () => {
   const router = useRouter();
@@ -34,6 +33,13 @@ const HouseDetailPage = () => {
   const pagerRef = useRef<PagerView>(null);
 
   const { house, error, isLoading, mutate: mutateHouse } = useHouseDetails(id);
+
+  const { confirmDelete } = useQueuedDelete({
+    entityType: 'house',
+    confirmTitle: 'Удалить дом',
+    confirmMessage: 'Вы уверены, что хотите удалить этот дом?',
+    failureMessage: 'Не удалось удалить дом. Попробуйте снова.',
+  });
 
   const tabs = useMemo(
     () => [
@@ -68,36 +74,17 @@ const HouseDetailPage = () => {
   };
 
   const handleDelete = () => {
-    Alert.alert('Удалить дом', 'Вы уверены, что хотите удалить этот дом?', [
-      { text: 'Отмена', style: 'cancel' },
-      {
-        text: 'Удалить',
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            if (!house) throw new Error('Дом не загружен');
+    confirmDelete(() => {
+      if (!house) throw new Error('Дом не загружен');
 
-            await queueOperation({
-              primaryEntity: { type: 'house', localId: house.local_id },
-              affectedEntities: [{ type: 'house', localId: house.local_id }],
-              method: 'DELETE',
-              endpointTemplate: `/houses/${house.local_id}`,
-              // No request body for a DELETE — queueOperation stores
-              // JSON.stringify(body ?? {}) so `undefined` here is safe and
-              // ends up as '{}' in pending_operations.body_json.
-              body: undefined,
-              applyLocally: async (db) => {
-                await removeHouseCascade(db, house.local_id);
-              },
-            });
-            router.back();
-          } catch (err) {
-            Alert.alert('Ошибка', 'Не удалось удалить дом. Попробуйте снова.');
-            console.error('Delete error:', err);
-          }
+      return {
+        localId: house.local_id,
+        endpointTemplate: `/houses/${house.local_id}`,
+        applyLocally: async (db) => {
+          await removeHouseCascade(db, house.local_id);
         },
-      },
-    ]);
+      };
+    }, () => router.back());
   };
 
   if (isLoading) {

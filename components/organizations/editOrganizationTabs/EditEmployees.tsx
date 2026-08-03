@@ -7,7 +7,6 @@ import { useLocalSearchParams } from 'expo-router';
 import React, { useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Linking,
   ScrollView,
   StyleSheet,
@@ -16,7 +15,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { queueOperation } from '@/sync/queueOperation';
+import { useQueuedDelete } from '@/hooks/useQueuedDelete';
 
 export const EditOrgEmployees = () => {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -26,6 +25,13 @@ export const EditOrgEmployees = () => {
   const bottomSheetRef = useRef<BottomSheetModal>(
     null,
   ) as React.RefObject<BottomSheetModal>;
+
+  const { confirmDelete } = useQueuedDelete({
+    entityType: 'employee',
+    confirmTitle: 'Удалить сотрудника',
+    confirmMessage: 'Вы уверены, что хотите удалить этого сотрудника?',
+    failureMessage: 'Не удалось удалить сотрудника. Попробуйте снова.',
+  });
 
   const filteredEmployees = useMemo(() => {
     if (!employees) return [];
@@ -48,51 +54,21 @@ export const EditOrgEmployees = () => {
   };
 
   const handleDelete = (employeeLocalId: string) => {
-    Alert.alert(
-      'Удалить сотрудника',
-      'Вы уверены, что хотите удалить этого сотрудника?',
-      [
-        { text: 'Отмена', style: 'cancel' },
-        {
-          text: 'Удалить',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              if (!employeeLocalId) throw new Error('Сотрудник не загружен');
+    confirmDelete(() => {
+      if (!employeeLocalId) throw new Error('Сотрудник не загружен');
 
-              await queueOperation({
-                primaryEntity: { type: 'employee', localId: employeeLocalId },
-                affectedEntities: [
-                  { type: 'employee', localId: employeeLocalId },
-                ],
-                method: 'DELETE',
-                endpointTemplate: `/employees/${employeeLocalId}`,
-                // No request body for a DELETE — queueOperation stores
-                // JSON.stringify(body ?? {}) so `undefined` here is safe and
-                // ends up as '{}' in pending_operations.body_json.
-                body: undefined,
-                applyLocally: async (db) => {
-                  // Employees are leaf entities — no child tables reference
-                  // them, so no cascade helper is needed here.
-                  await db.runAsync(
-                    'DELETE FROM employees WHERE local_id = ?;',
-                    [employeeLocalId],
-                  );
-                },
-              });
-
-              await mutateEmployees();
-            } catch (e) {
-              Alert.alert(
-                'Ошибка',
-                'Не удалось удалить сотрудника. Попробуйте снова.',
-              );
-              console.error('Delete error:', e);
-            }
-          },
+      return {
+        localId: employeeLocalId,
+        endpointTemplate: `/employees/${employeeLocalId}`,
+        applyLocally: async (db) => {
+          // Employees are leaf entities — no child tables reference
+          // them, so no cascade helper is needed here.
+          await db.runAsync('DELETE FROM employees WHERE local_id = ?;', [
+            employeeLocalId,
+          ]);
         },
-      ],
-    );
+      };
+    }, () => mutateEmployees());
   };
 
   if (isLoading) {

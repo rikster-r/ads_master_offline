@@ -1,8 +1,8 @@
 import { GeistText } from '@/components/GeistText';
 import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
-import { View, StyleSheet, TouchableOpacity, Alert } from 'react-native';
-import { queueOperation } from '@/sync/queueOperation';
+import { View, StyleSheet, TouchableOpacity } from 'react-native';
+import { useQueuedDelete } from '@/hooks/useQueuedDelete';
 
 type EmployeeCardProps = {
   item: Employee & { local_id: string };
@@ -13,52 +13,29 @@ export const EmployeeCard: React.FC<EmployeeCardProps> = ({
   item,
   mutateEmployees,
 }) => {
+  const { confirmDelete } = useQueuedDelete({
+    entityType: 'employee',
+    confirmTitle: 'Удалить сотрудника',
+    confirmMessage: 'Вы уверены, что хотите удалить этого сотрудника?',
+    failureMessage: 'Не удалось удалить сотрудника. Попробуйте снова.',
+  });
+
   const handleDeletePress = () => {
-    Alert.alert(
-      'Удалить сотрудника',
-      'Вы уверены, что хотите удалить этого сотрудника?',
-      [
-        { text: 'Отмена', style: 'cancel' },
-        {
-          text: 'Удалить',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              if (!item.local_id) throw new Error('Сотрудник не загружен');
+    confirmDelete(() => {
+      if (!item.local_id) throw new Error('Сотрудник не загружен');
 
-              await queueOperation({
-                primaryEntity: { type: 'employee', localId: item.local_id },
-                affectedEntities: [
-                  { type: 'employee', localId: item.local_id },
-                ],
-                method: 'DELETE',
-                endpointTemplate: `/employees/${item.local_id}`,
-                // No request body for a DELETE — queueOperation stores
-                // JSON.stringify(body ?? {}) so `undefined` here is safe and
-                // ends up as '{}' in pending_operations.body_json.
-                body: undefined,
-                applyLocally: async (db) => {
-                  // Employees are leaf entities — no child tables reference
-                  // them, so no cascade helper is needed here.
-                  await db.runAsync(
-                    'DELETE FROM employees WHERE local_id = ?;',
-                    [item.local_id],
-                  );
-                },
-              });
-
-              await mutateEmployees();
-            } catch (e) {
-              Alert.alert(
-                'Ошибка',
-                'Не удалось удалить сотрудника. Попробуйте снова.'
-              );
-              console.error('Delete error:', e);
-            }
-          },
+      return {
+        localId: item.local_id,
+        endpointTemplate: `/employees/${item.local_id}`,
+        applyLocally: async (db) => {
+          // Employees are leaf entities — no child tables reference
+          // them, so no cascade helper is needed here.
+          await db.runAsync('DELETE FROM employees WHERE local_id = ?;', [
+            item.local_id,
+          ]);
         },
-      ]
-    );
+      };
+    }, () => mutateEmployees());
   };
 
   return (

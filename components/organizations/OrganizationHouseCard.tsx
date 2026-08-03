@@ -1,10 +1,10 @@
 import React from 'react';
-import { View, TouchableOpacity, StyleSheet, Alert } from 'react-native';
+import { View, TouchableOpacity, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { GeistText } from '../GeistText';
 import { useRouter } from 'expo-router';
-import { queueOperation } from '@/sync/queueOperation';
 import { removeHouseCascade } from '@/db/repositories/housesRepository';
+import { useQueuedDelete } from '@/hooks/useQueuedDelete';
 
 type HouseCardProps = {
   item: House & { local_id: string };
@@ -14,42 +14,28 @@ type HouseCardProps = {
 const HouseCard: React.FC<HouseCardProps> = ({ item, mutateHouses }) => {
   const router = useRouter();
 
+  const { confirmDelete } = useQueuedDelete({
+    entityType: 'house',
+    confirmTitle: 'Удалить дом',
+    confirmMessage: 'Вы уверены, что хотите удалить этот дом?',
+    failureMessage: 'Не удалось удалить дом. Попробуйте снова.',
+  });
+
   const handleDeletePress = () => {
-    Alert.alert('Удалить дом', 'Вы уверены, что хотите удалить этот дом?', [
-      {
-        text: 'Отмена',
-        style: 'cancel',
-      },
-      {
-        text: 'Удалить',
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            if (!item.local_id) throw new Error('Дом не загружен');
+    confirmDelete(() => {
+      if (!item.local_id) throw new Error('Дом не загружен');
 
-            await queueOperation({
-              primaryEntity: { type: 'house', localId: item.local_id },
-              affectedEntities: [{ type: 'house', localId: item.local_id }],
-              method: 'DELETE',
-              endpointTemplate: `/houses/${item.local_id}`,
-              // No request body for a DELETE — queueOperation stores
-              // JSON.stringify(body ?? {}) so `undefined` here is safe and
-              // ends up as '{}' in pending_operations.body_json.
-              body: undefined,
-              applyLocally: async (db) => {
-                await removeHouseCascade(db, item.local_id);
-              },
-            });
-
-            await mutateHouses();
-            router.back();
-          } catch (err) {
-            Alert.alert('Ошибка', 'Не удалось удалить дом. Попробуйте снова.');
-            console.error('Delete error:', err);
-          }
+      return {
+        localId: item.local_id,
+        endpointTemplate: `/houses/${item.local_id}`,
+        applyLocally: async (db) => {
+          await removeHouseCascade(db, item.local_id);
         },
-      },
-    ]);
+      };
+    }, async () => {
+      await mutateHouses();
+      router.back();
+    });
   };
 
   return (
