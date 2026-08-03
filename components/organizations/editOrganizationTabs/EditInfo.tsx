@@ -10,13 +10,9 @@ import { GeistText } from '@/components/GeistText';
 import { useUser } from '@/context/currentUser';
 import { useDeduplicatedSchedules } from '@/hooks/useDeduplicatedSchedules';
 import { useOrganizationDetails } from '@/hooks/useOrganizationDetails';
-import { formatErrors } from '@/lib/errors';
 import { fetcherWithToken } from '@/lib/fetcher';
 import { formatDateForAPI, formatDateFromAPI } from '@/utils/dates';
-import {
-  createLiveRefreshDeps,
-  refreshOrganizationFromServer,
-} from '@/sync/refreshEntity';
+import { queueOperation } from '@/sync/queueOperation';
 import { Ionicons } from '@expo/vector-icons';
 import useSWRNative from '@nandorojo/swr-react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -170,51 +166,53 @@ const OrganizationEditScreen = ({ setHasUnsavedChanges }: Props) => {
     setIsSaving(true);
 
     try {
-      const payload = {
-        name: formData.name,
-        full_name: formData.full_name || null,
-        address: formData.address || null,
-        phones: validPhones.length > 0 ? validPhones : null,
-        schedule_id: parseInt(formData.schedule_id),
-        time_from: formData.time_from,
-        time_end: formData.time_end,
-        start_cooperation: formatDateForAPI(formData.start_cooperation),
-        end_cooperation: formatDateForAPI(formData.end_cooperation),
-        branch_id: parseInt(formData.branch_id),
-        note: formData.note || null,
-      };
+      if (!organization) throw new Error('Организация не загружена');
 
-      const response = await fetch(
-        `${process.env.EXPO_PUBLIC_API_URL}/organizations/${id}`,
-        {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify(payload),
+      await queueOperation({
+        primaryEntity: { type: 'organization', localId: organization.local_id },
+        affectedEntities: [
+          { type: 'organization', localId: organization.local_id },
+        ],
+        method: 'PUT',
+        endpointTemplate: `/organizations/${organization.local_id}`,
+        body: {
+          name: formData.name,
+          full_name: formData.full_name || null,
+          address: formData.address || null,
+          phones: validPhones.length > 0 ? validPhones : null,
+          schedule_id: parseInt(formData.schedule_id),
+          time_from: formData.time_from,
+          time_end: formData.time_end,
+          start_cooperation: formatDateForAPI(formData.start_cooperation),
+          end_cooperation: formatDateForAPI(formData.end_cooperation),
+          branch_id: parseInt(formData.branch_id),
+          note: formData.note || null,
         },
-      );
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        if (response.status === 422 && data.errors) {
-          const formattedErrors = formatErrors(data.errors);
-          setErrors(formattedErrors);
-          Alert.alert('Ошибка валидации', 'Проверьте введенные данные');
-        } else {
-          throw new Error(data || 'Ошибка при сохранении');
-        }
-        return;
-      }
-
-      try {
-        const refreshDeps = await createLiveRefreshDeps(token as string);
-        await refreshOrganizationFromServer(refreshDeps, parseInt(id));
-      } catch (refreshError) {
-        console.error('Failed to refresh local cache:', refreshError);
-      }
+        applyLocally: async (db) => {
+          await db.runAsync(
+            `UPDATE organizations SET
+              name = ?, full_name = ?, address = ?, phones_json = ?,
+              schedule_id = ?, time_from = ?, time_end = ?,
+              start_cooperation = ?, end_cooperation = ?, branch_id = ?,
+              note = ?, dirty = 1
+             WHERE local_id = ?;`,
+            [
+              formData.name,
+              formData.full_name || null,
+              formData.address || null,
+              JSON.stringify(validPhones),
+              parseInt(formData.schedule_id),
+              formData.time_from,
+              formData.time_end,
+              formatDateForAPI(formData.start_cooperation),
+              formatDateForAPI(formData.end_cooperation),
+              parseInt(formData.branch_id),
+              formData.note || null,
+              organization.local_id,
+            ],
+          );
+        },
+      });
 
       Alert.alert('Успешно', 'Информация об организации обновлена', [
         {
@@ -226,7 +224,10 @@ const OrganizationEditScreen = ({ setHasUnsavedChanges }: Props) => {
       ]);
     } catch (error) {
       console.error('Error saving organization:', error);
-      Alert.alert('Ошибка сервера', 'Не удалось сохранить изменения');
+      Alert.alert(
+        'Ошибка',
+        'Не удалось сохранить изменения. Проверьте подключение к интернету.',
+      );
     } finally {
       setIsSaving(false);
     }
