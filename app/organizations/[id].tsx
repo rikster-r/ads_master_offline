@@ -19,7 +19,8 @@ import {
 } from 'react-native';
 import PagerView from 'react-native-pager-view';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { removeOrganizationLocally } from '@/sync/refreshEntity';
+import { queueOperation } from '@/sync/queueOperation';
+import { removeOrganizationCascade } from '@/db/repositories/organizationsRepository';
 
 const tabs = [
   { key: 'info', label: 'Инфо' },
@@ -31,12 +32,12 @@ const OrganizationDetailPage = () => {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { token, user } = useUser();
+  const { user } = useUser();
   const admin = !!user && isAdmin(user);
   const [activeTab, setActiveTab] = useState('info');
   const pagerRef = useRef<PagerView>(null);
 
-  const { isLoading, error, mutateOrganization } = useOrganizationDetails(id);
+  const { organization, isLoading, error, mutateOrganization } = useOrganizationDetails(id);
 
   const handleTabChange = useCallback((tab: string) => {
     setActiveTab(tab);
@@ -63,28 +64,21 @@ const OrganizationDetailPage = () => {
           style: 'destructive',
           onPress: async () => {
             try {
-              const response = await fetch(
-                `${process.env.EXPO_PUBLIC_API_URL}/organizations/${id}`,
-                {
-                  method: 'DELETE',
-                  headers: {
-                    Authorization: `Bearer ${token}`,
-                    'Content-Type': 'application/json',
-                  },
+              if (!organization) throw new Error('Организация не загружена');
+
+              await queueOperation({
+                primaryEntity: { type: 'organization', localId: organization.local_id },
+                affectedEntities: [{ type: 'organization', localId: organization.local_id }],
+                method: 'DELETE',
+                endpointTemplate: `/organizations/${organization.local_id}`,
+                // No request body for a DELETE — queueOperation stores
+                // JSON.stringify(body ?? {}) so `undefined` here is safe and
+                // ends up as '{}' in pending_operations.body_json.
+                body: undefined,
+                applyLocally: async (db) => {
+                  await removeOrganizationCascade(db, organization.local_id);
                 },
-              );
-
-              if (!response.ok) {
-                const errorData = await response.json();
-                console.error('Delete failed:', errorData);
-                throw new Error('Failed to delete organization');
-              }
-
-              try {
-                await removeOrganizationLocally(parseInt(id, 10));
-              } catch (refreshError) {
-                console.error('Failed to refresh local cache:', refreshError);
-              }
+              });
               router.back();
             } catch (err) {
               Alert.alert(
