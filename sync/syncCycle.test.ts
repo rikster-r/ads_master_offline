@@ -95,4 +95,29 @@ describe('syncCycle', () => {
     expect(pullSync).toHaveBeenCalledTimes(2);
     expect(pushQueue).toHaveBeenCalledTimes(2);
   });
+
+  it('releases the guard via finally even when pullSync throws, so a later call still proceeds', async () => {
+    const { pullSync } = require('./pullSync');
+    const { pushQueue } = require('./pushQueue');
+
+    pullSync.mockImplementationOnce(async () => {
+      throw new Error('boom');
+    });
+    pushQueue.mockImplementation(async () => {});
+
+    const { runSyncCycle } = require('./syncCycle');
+
+    const mockDeps = {} as PullSyncDeps;
+
+    // First call throws — should reject
+    await expect(runSyncCycle(mockDeps)).rejects.toThrow('boom');
+
+    // Guard should be released despite the error, so mock pullSync to succeed and try again
+    pullSync.mockImplementation(async () => {});
+    await runSyncCycle(mockDeps);
+
+    // If guard wasn't released via finally, second call would be blocked (pullSync called once).
+    // With proper finally handling, it should be called twice.
+    expect(pullSync).toHaveBeenCalledTimes(2);
+  });
 });
