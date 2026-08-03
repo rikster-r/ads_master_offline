@@ -74,15 +74,18 @@ const HouseDetailPage = () => {
         text: 'Удалить',
         style: 'destructive',
         onPress: async () => {
-          if (!house) return;
-
           try {
+            if (!house) throw new Error('Дом не загружен');
+
             await queueOperation({
               primaryEntity: { type: 'house', localId: house.local_id },
               affectedEntities: [{ type: 'house', localId: house.local_id }],
               method: 'DELETE',
               endpointTemplate: `/houses/${house.local_id}`,
-              body: {},
+              // No request body for a DELETE — queueOperation stores
+              // JSON.stringify(body ?? {}) so `undefined` here is safe and
+              // ends up as '{}' in pending_operations.body_json.
+              body: undefined,
               applyLocally: async (db) => {
                 await removeHouseCascade(db, house.local_id);
               },

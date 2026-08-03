@@ -33,7 +33,13 @@ export async function queueOperation(params: QueueOperationParams): Promise<void
       [
         params.method,
         params.endpointTemplate,
-        JSON.stringify(params.body),
+        // body_json is TEXT NOT NULL (see db/migrations/002_pending_operations.ts).
+        // Bodyless operations (e.g. DELETE) legitimately pass `undefined`/`null`
+        // for params.body, but JSON.stringify(undefined) returns the JS value
+        // `undefined` (not a string), which would violate that NOT NULL
+        // constraint. Fall back to '{}' so every call site — including
+        // bodyless ones — is safe by construction.
+        JSON.stringify(params.body ?? {}),
         new Date().toISOString(),
         params.primaryEntity.type,
         params.primaryEntity.localId,

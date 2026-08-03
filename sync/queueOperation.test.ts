@@ -96,6 +96,33 @@ describe('queueOperation', () => {
     ]);
   });
 
+  it.each([undefined, null])(
+    'stores body_json as "{}" (not the unstringifiable JS value) when body is %p, e.g. for a bodyless DELETE',
+    async (body) => {
+      const db = createFakeSqlExecutor();
+      jest.doMock('@/db/client', () => ({
+        getDb: jest.fn().mockResolvedValue(db),
+      }));
+      const netinfo = require('@react-native-community/netinfo');
+      netinfo.fetch.mockResolvedValue({ isConnected: false });
+
+      const { queueOperation } = require('./queueOperation');
+
+      await queueOperation({
+        ...baseParams,
+        method: 'DELETE',
+        body,
+        applyLocally: jest.fn(async () => {}),
+      });
+
+      const [, params] = (db.runAsync as jest.Mock).mock.calls[0];
+      // body_json is TEXT NOT NULL — JSON.stringify(undefined) would produce
+      // the JS value `undefined`, not a string, which would violate that
+      // constraint. Confirm queueOperation falls back to '{}' instead.
+      expect(params[2]).toBe('{}');
+    },
+  );
+
   it('does not call pushQueue when NetInfo reports offline', async () => {
     const db = createFakeSqlExecutor();
     jest.doMock('@/db/client', () => ({
