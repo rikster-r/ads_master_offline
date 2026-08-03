@@ -58,6 +58,8 @@ export const EditOrgEmployees = () => {
           style: 'destructive',
           onPress: async () => {
             try {
+              if (!employeeLocalId) throw new Error('Сотрудник не загружен');
+
               await queueOperation({
                 primaryEntity: { type: 'employee', localId: employeeLocalId },
                 affectedEntities: [
