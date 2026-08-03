@@ -2,8 +2,13 @@ import React from 'react';
 import { act, create } from 'react-test-renderer';
 import { Alert } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
+import * as SecureStore from 'expo-secure-store';
 import { getDb } from '@/db/client';
-import { pushQueue, setPushQueueFailureListener } from '@/sync/pushQueue';
+import { setPushQueueFailureListener } from '@/sync/pushQueue';
+import { createPullSyncDeps } from '@/sync/pullSync';
+import { runSyncCycle } from '@/sync/syncCycle';
+import { isInitialDownloadComplete } from '@/sync/initialDownload';
+import { createSyncMetaRepository } from '@/db/repositories/syncMetaRepository';
 import { useNetworkSync } from './useNetworkSync';
 
 jest.mock('@react-native-community/netinfo', () => ({
@@ -14,25 +19,49 @@ jest.mock('@react-native-community/netinfo', () => ({
   },
 }));
 
+jest.mock('expo-secure-store', () => ({
+  getItemAsync: jest.fn(),
+}));
+
 jest.mock('@/db/client', () => ({
   getDb: jest.fn(),
 }));
 
 jest.mock('@/sync/pushQueue', () => ({
-  pushQueue: jest.fn(),
   setPushQueueFailureListener: jest.fn(),
+}));
+
+jest.mock('@/sync/pullSync', () => ({
+  createPullSyncDeps: jest.fn(),
+}));
+
+jest.mock('@/sync/syncCycle', () => ({
+  runSyncCycle: jest.fn(),
+}));
+
+jest.mock('@/sync/initialDownload', () => ({
+  isInitialDownloadComplete: jest.fn(),
+}));
+
+jest.mock('@/db/repositories/syncMetaRepository', () => ({
+  createSyncMetaRepository: jest.fn(),
 }));
 
 const mockedFetch = NetInfo.fetch as jest.Mock;
 const mockedAddEventListener = NetInfo.addEventListener as jest.Mock;
+const mockedGetItemAsync = SecureStore.getItemAsync as jest.Mock;
 const mockedGetDb = getDb as jest.Mock;
-const mockedPushQueue = pushQueue as jest.Mock;
 const mockedSetPushQueueFailureListener = setPushQueueFailureListener as jest.Mock;
+const mockedCreatePullSyncDeps = createPullSyncDeps as jest.Mock;
+const mockedRunSyncCycle = runSyncCycle as jest.Mock;
+const mockedIsInitialDownloadComplete = isInitialDownloadComplete as jest.Mock;
+const mockedCreateSyncMetaRepository = createSyncMetaRepository as jest.Mock;
 
 // Lets the (un-awaited, fire-and-forget) async IIFE inside the hook's
-// useEffect drain its awaited promise chain (NetInfo.fetch -> getDb ->
-// getFirstAsync) before assertions run.
-async function flush(times = 6): Promise<void> {
+// useEffect drain its awaited promise chain (NetInfo.fetch -> SecureStore ->
+// getDb -> createSyncMetaRepository -> isInitialDownloadComplete ->
+// createPullSyncDeps -> runSyncCycle) before assertions run.
+async function flush(times = 10): Promise<void> {
   for (let i = 0; i < times; i++) {
     await Promise.resolve();
   }
@@ -43,10 +72,18 @@ function TestComponent() {
   return null;
 }
 
-function mockDb(count: number) {
-  const getFirstAsync = jest.fn().mockResolvedValue({ count });
-  mockedGetDb.mockResolvedValue({ getFirstAsync });
-  return getFirstAsync;
+const FAKE_DEPS = { fake: 'deps' };
+const FAKE_DB = { fake: 'db' };
+const FAKE_SYNC_META_REPO = { fake: 'syncMetaRepo' };
+
+// Configures the two preconditions (stored token + completed initial
+// download) that both triggers must satisfy before running a cycle.
+function mockGuards(opts: { token: string | null; downloadComplete: boolean }) {
+  mockedGetItemAsync.mockResolvedValue(opts.token);
+  mockedGetDb.mockResolvedValue(FAKE_DB);
+  mockedCreateSyncMetaRepository.mockReturnValue(FAKE_SYNC_META_REPO);
+  mockedIsInitialDownloadComplete.mockResolvedValue(opts.downloadComplete);
+  mockedCreatePullSyncDeps.mockResolvedValue(FAKE_DEPS);
 }
 
 describe('useNetworkSync', () => {
@@ -61,34 +98,23 @@ describe('useNetworkSync', () => {
       listener = cb;
       return unsubscribe;
     });
-    mockedPushQueue.mockResolvedValue(undefined);
+    mockedRunSyncCycle.mockResolvedValue(undefined);
+    mockGuards({ token: 'a-token', downloadComplete: true });
   });
 
-  it('calls pushQueue on mount if online and the queue is non-empty', async () => {
+  it('calls runSyncCycle on mount when online, token present, and initial download complete', async () => {
     mockedFetch.mockResolvedValue({ isConnected: true });
-    mockDb(1);
 
     await act(async () => {
       create(React.createElement(TestComponent));
       await flush();
     });
 
-    expect(pushQueue).toHaveBeenCalledTimes(1);
+    expect(createPullSyncDeps).toHaveBeenCalledWith('a-token');
+    expect(runSyncCycle).toHaveBeenCalledWith(FAKE_DEPS);
   });
 
-  it('does not call pushQueue on mount if the queue is empty', async () => {
-    mockedFetch.mockResolvedValue({ isConnected: true });
-    mockDb(0);
-
-    await act(async () => {
-      create(React.createElement(TestComponent));
-      await flush();
-    });
-
-    expect(pushQueue).not.toHaveBeenCalled();
-  });
-
-  it('calls pushQueue on an offline -> online NetInfo transition', async () => {
+  it('does not call runSyncCycle on mount when offline, even with token and completed download', async () => {
     mockedFetch.mockResolvedValue({ isConnected: false });
 
     await act(async () => {
@@ -96,9 +122,47 @@ describe('useNetworkSync', () => {
       await flush();
     });
 
-    // getDb should never be touched while offline.
+    // getDb/isInitialDownloadComplete should never be touched while offline.
     expect(getDb).not.toHaveBeenCalled();
-    expect(pushQueue).not.toHaveBeenCalled();
+    expect(runSyncCycle).not.toHaveBeenCalled();
+  });
+
+  it('does not call runSyncCycle on mount when no auth token is stored', async () => {
+    mockedFetch.mockResolvedValue({ isConnected: true });
+    mockGuards({ token: null, downloadComplete: true });
+
+    await act(async () => {
+      create(React.createElement(TestComponent));
+      await flush();
+    });
+
+    expect(isInitialDownloadComplete).not.toHaveBeenCalled();
+    expect(createPullSyncDeps).not.toHaveBeenCalled();
+    expect(runSyncCycle).not.toHaveBeenCalled();
+  });
+
+  it('does not call runSyncCycle on mount when initial download has not completed, even with a valid token', async () => {
+    mockedFetch.mockResolvedValue({ isConnected: true });
+    mockGuards({ token: 'a-token', downloadComplete: false });
+
+    await act(async () => {
+      create(React.createElement(TestComponent));
+      await flush();
+    });
+
+    expect(createPullSyncDeps).not.toHaveBeenCalled();
+    expect(runSyncCycle).not.toHaveBeenCalled();
+  });
+
+  it('calls runSyncCycle on an offline -> online NetInfo transition when token present and download complete', async () => {
+    mockedFetch.mockResolvedValue({ isConnected: false });
+
+    await act(async () => {
+      create(React.createElement(TestComponent));
+      await flush();
+    });
+
+    expect(runSyncCycle).not.toHaveBeenCalled();
 
     act(() => {
       listener?.({ isConnected: false });
@@ -106,31 +170,81 @@ describe('useNetworkSync', () => {
     act(() => {
       listener?.({ isConnected: true });
     });
+    await act(async () => {
+      await flush();
+    });
 
-    expect(pushQueue).toHaveBeenCalledTimes(1);
+    expect(createPullSyncDeps).toHaveBeenCalledWith('a-token');
+    expect(runSyncCycle).toHaveBeenCalledWith(FAKE_DEPS);
   });
 
-  it('does not call pushQueue on an online -> online transition (no-op re-fire)', async () => {
-    mockedFetch.mockResolvedValue({ isConnected: true });
-    mockDb(0);
+  it('does not call runSyncCycle on an offline -> online transition when no auth token is stored', async () => {
+    mockedFetch.mockResolvedValue({ isConnected: false });
+    mockGuards({ token: null, downloadComplete: true });
 
     await act(async () => {
       create(React.createElement(TestComponent));
       await flush();
     });
 
-    expect(pushQueue).not.toHaveBeenCalled();
+    act(() => {
+      listener?.({ isConnected: false });
+    });
+    act(() => {
+      listener?.({ isConnected: true });
+    });
+    await act(async () => {
+      await flush();
+    });
+
+    expect(runSyncCycle).not.toHaveBeenCalled();
+  });
+
+  it('does not call runSyncCycle on an offline -> online transition when initial download has not completed', async () => {
+    mockedFetch.mockResolvedValue({ isConnected: false });
+    mockGuards({ token: 'a-token', downloadComplete: false });
+
+    await act(async () => {
+      create(React.createElement(TestComponent));
+      await flush();
+    });
+
+    act(() => {
+      listener?.({ isConnected: false });
+    });
+    act(() => {
+      listener?.({ isConnected: true });
+    });
+    await act(async () => {
+      await flush();
+    });
+
+    expect(runSyncCycle).not.toHaveBeenCalled();
+  });
+
+  it('does not call runSyncCycle on an online -> online transition (no-op re-fire)', async () => {
+    mockedFetch.mockResolvedValue({ isConnected: true });
+
+    await act(async () => {
+      create(React.createElement(TestComponent));
+      await flush();
+    });
+
+    mockedCreatePullSyncDeps.mockClear();
+    mockedRunSyncCycle.mockClear();
 
     act(() => {
       listener?.({ isConnected: true });
     });
+    await act(async () => {
+      await flush();
+    });
 
-    expect(pushQueue).not.toHaveBeenCalled();
+    expect(runSyncCycle).not.toHaveBeenCalled();
   });
 
   it('unsubscribes from NetInfo on unmount', async () => {
     mockedFetch.mockResolvedValue({ isConnected: true });
-    mockDb(0);
 
     let renderer: ReturnType<typeof create> | undefined;
     await act(async () => {
@@ -147,7 +261,6 @@ describe('useNetworkSync', () => {
 
   it('clears the pushQueue failure listener on unmount', async () => {
     mockedFetch.mockResolvedValue({ isConnected: true });
-    mockDb(0);
 
     let renderer: ReturnType<typeof create> | undefined;
     await act(async () => {
@@ -165,7 +278,6 @@ describe('useNetworkSync', () => {
   it('registers a pushQueue failure listener on mount that shows an Alert', async () => {
     const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
     mockedFetch.mockResolvedValue({ isConnected: true });
-    mockDb(0);
 
     await act(async () => {
       create(React.createElement(TestComponent));

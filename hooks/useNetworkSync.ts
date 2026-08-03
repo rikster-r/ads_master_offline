@@ -1,18 +1,41 @@
 import { useEffect, useRef } from 'react';
 import { Alert } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
+import * as SecureStore from 'expo-secure-store';
 import { getDb } from '@/db/client';
-import { pushQueue, setPushQueueFailureListener } from '@/sync/pushQueue';
+import { setPushQueueFailureListener } from '@/sync/pushQueue';
+import { createPullSyncDeps } from '@/sync/pullSync';
+import { runSyncCycle } from '@/sync/syncCycle';
+import { isInitialDownloadComplete } from '@/sync/initialDownload';
+import { createSyncMetaRepository } from '@/db/repositories/syncMetaRepository';
+
+// Both preconditions below must hold before either trigger runs a cycle:
+// pullSync (unlike pushQueue) has no auth-token guard of its own, and
+// useNetworkSync mounts app-wide, including before login -- so a missing
+// token must short-circuit here. Likewise, runInitialDownload populates the
+// very tables pullSync diffs against, so running a cycle before that first
+// download has completed would race it and do redundant/conflicting work.
+async function maybeRunSyncCycle(): Promise<void> {
+  const token = await SecureStore.getItemAsync('authToken');
+  if (!token) return;
+
+  const db = await getDb();
+  const syncMetaRepository = createSyncMetaRepository(db);
+  if (!(await isInitialDownloadComplete(syncMetaRepository))) return;
+
+  const deps = await createPullSyncDeps(token);
+  runSyncCycle(deps).catch((error) => console.error('runSyncCycle failed:', error));
+}
 
 // Mounted once, app-wide (app/_layout.tsx), for the two triggers that don't
-// already push the queue elsewhere: catching up on a launch where operations
-// were queued while the app was closed/offline (queueOperation, Task 14,
-// only fires pushQueue for writes made *while mounted*), and resuming after
-// an offline -> online transition detected mid-session. Both call sites are
-// safe to run before login/initial-download complete: pushQueue() itself
-// no-ops without a stored authToken, and the pending_operations table is
-// otherwise empty until the authenticated app (where writes are queued) has
-// been reached.
+// already run a cycle elsewhere: catching up on a launch where the app was
+// closed/offline (every launch now attempts a cycle, not just when
+// operations happen to be queued locally -- a third party may have changed
+// data on the server even with an empty local queue), and resuming after an
+// offline -> online transition detected mid-session. Both call sites are
+// safe to run before login/initial-download complete: maybeRunSyncCycle
+// no-ops without a stored authToken or before the initial download has
+// completed.
 export function useNetworkSync(): void {
   const wasConnectedRef = useRef<boolean | null>(null);
 
@@ -22,14 +45,9 @@ export function useNetworkSync(): void {
       wasConnectedRef.current = !!state.isConnected;
       if (!state.isConnected) return;
 
-      const db = await getDb();
-      const row = await db.getFirstAsync<{ count: number }>(
-        `SELECT COUNT(*) as count FROM pending_operations WHERE status = 'pending';`,
-        [],
+      await maybeRunSyncCycle().catch((error) =>
+        console.error('maybeRunSyncCycle (launch trigger) failed:', error),
       );
-      if ((row?.count ?? 0) > 0) {
-        pushQueue().catch((error) => console.error('pushQueue (launch trigger) failed:', error));
-      }
     })();
 
     const unsubscribe = NetInfo.addEventListener((state) => {
@@ -37,7 +55,9 @@ export function useNetworkSync(): void {
       const wasConnected = wasConnectedRef.current;
       wasConnectedRef.current = isConnected;
       if (wasConnected === false && isConnected === true) {
-        pushQueue().catch((error) => console.error('pushQueue (reconnect trigger) failed:', error));
+        maybeRunSyncCycle().catch((error) =>
+          console.error('maybeRunSyncCycle (reconnect trigger) failed:', error),
+        );
       }
     });
 

@@ -1,7 +1,22 @@
+import { Alert } from 'react-native';
 import type { SqlExecutor, EntityRef, LookupRepository } from '@/db/repositories/types';
-import type { HousesRepository } from '@/db/repositories/housesRepository';
-import type { OrganizationsRepository } from '@/db/repositories/organizationsRepository';
-import type { SyncMetaRepository } from '@/db/repositories/syncMetaRepository';
+import { createHousesRepository, type HousesRepository } from '@/db/repositories/housesRepository';
+import {
+  createOrganizationsRepository,
+  type OrganizationsRepository,
+} from '@/db/repositories/organizationsRepository';
+import {
+  createSyncMetaRepository,
+  type SyncMetaRepository,
+} from '@/db/repositories/syncMetaRepository';
+import {
+  getBranchesRepository,
+  getSchedulesRepository,
+  getAddressTypesRepository,
+  getResourceOrganizationsRepository,
+} from '@/db/repositories/lookupRepositories';
+import { getDb } from '@/db/client';
+import { apiGetJson } from './httpClient';
 
 interface PaginatedHouses {
   data: House[];
@@ -219,4 +234,24 @@ export async function pullSync(deps: PullSyncDeps): Promise<void> {
   await resolveConflicts(deps);
 
   await deps.syncMetaRepository.set(LAST_PULL_COMPLETED_KEY, new Date().toISOString());
+}
+
+export async function createPullSyncDeps(token: string): Promise<PullSyncDeps> {
+  const db = await getDb();
+  const apiUrl = process.env.EXPO_PUBLIC_API_URL as string;
+
+  return {
+    fetchJson: (path) => apiGetJson(`${apiUrl}${path}`, token),
+    db,
+    housesRepo: createHousesRepository(db),
+    organizationsRepo: createOrganizationsRepository(db),
+    lookupRepositories: {
+      branches: await getBranchesRepository(),
+      schedules: await getSchedulesRepository(),
+      addressTypes: await getAddressTypesRepository(),
+      resourceOrganizations: await getResourceOrganizationsRepository(),
+    },
+    syncMetaRepository: createSyncMetaRepository(db),
+    onConflict: (message) => Alert.alert('Внимание', message),
+  };
 }
