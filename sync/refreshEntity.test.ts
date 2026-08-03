@@ -63,6 +63,12 @@ function createFakeOrganizationsRepository(): OrganizationsRepository & {
     async replaceEmployeesForOrganization(organizationServerId: number, employees: Employee[]) {
       this.employeesByOrg[organizationServerId] = employees;
     },
+    async replaceEmployeesForOrganizationPreservingPending(
+      organizationServerId: number,
+      employees: Employee[],
+    ) {
+      this.employeesByOrg[organizationServerId] = employees;
+    },
     async removeEmployeeByServerId() {},
     async removeByServerId() {},
   };

@@ -238,6 +238,100 @@ describe('createOrganizationsRepository', () => {
     expect(insertCall![1]).not.toContain('srv:5');
   });
 
+  it('replaceEmployeesForOrganizationPreservingPending keeps a protected pending employee untouched, updates a synced employee, and inserts a new one', async () => {
+    const db = createMockDb();
+    db.getFirstAsync.mockResolvedValue({ local_id: 'org-local-id' });
+    db.getAllAsync.mockImplementation((sql: string) => {
+      if (sql.includes('SELECT local_id, server_id FROM employees')) {
+        return Promise.resolve([
+          { local_id: 'employee-local-A', server_id: null }, // pending, never synced
+          { local_id: 'employee-local-B', server_id: 5 }, // already synced
+        ]);
+      }
+      return Promise.resolve([]);
+    });
+    const repo = createOrganizationsRepository(db);
+
+    await repo.replaceEmployeesForOrganizationPreservingPending(
+      7,
+      [
+        { id: 5, organization_id: 7, full_name: 'B updated', position: 'Сантехник', phone: '222', note: null },
+        { id: 6, organization_id: 7, full_name: 'C', position: 'Электрик', phone: '333', note: null },
+      ],
+      new Set(['employee-local-A']),
+    );
+
+    // The DELETE must exclude the protected local_id, so employee A survives it.
+    expect(db.runAsync).toHaveBeenCalledWith(
+      'DELETE FROM employees WHERE organization_local_id = ? AND local_id NOT IN (?);',
+      ['org-local-id', 'employee-local-A'],
+    );
+
+    const insertCalls = db.runAsync.mock.calls.filter(([sql]) =>
+      sql.startsWith('INSERT OR REPLACE INTO employees'),
+    );
+
+    // Employee A must never be (re)inserted — it fully wins, not just survives the delete.
+    expect(insertCalls.some((c) => c[1].includes('employee-local-A'))).toBe(false);
+
+    // Employee B (server_id 5) is updated in place, keeping its existing local_id.
+    expect(
+      insertCalls.some((c) => c[1].includes('employee-local-B') && c[1].includes(5)),
+    ).toBe(true);
+
+    // Employee 6 is new, so it gets inserted with a fresh srv:6 local_id.
+    expect(insertCalls.some((c) => c[1].includes('srv:6') && c[1].includes(6))).toBe(true);
+
+    expect(db.withTransactionAsync).toHaveBeenCalledTimes(1);
+  });
+
+  it('replaceEmployeesForOrganizationPreservingPending does not overwrite a protected employee even if it also appears in the server list', async () => {
+    const db = createMockDb();
+    db.getFirstAsync.mockResolvedValue({ local_id: 'org-local-id' });
+    db.getAllAsync.mockImplementation((sql: string) => {
+      if (sql.includes('SELECT local_id, server_id FROM employees')) {
+        return Promise.resolve([{ local_id: 'employee-local-A', server_id: 9 }]);
+      }
+      return Promise.resolve([]);
+    });
+    const repo = createOrganizationsRepository(db);
+
+    await repo.replaceEmployeesForOrganizationPreservingPending(
+      7,
+      [{ id: 9, organization_id: 7, full_name: 'Server version', position: 'X', phone: '1', note: null }],
+      new Set(['employee-local-A']),
+    );
+
+    // Survives the DELETE...
+    expect(db.runAsync).toHaveBeenCalledWith(
+      'DELETE FROM employees WHERE organization_local_id = ? AND local_id NOT IN (?);',
+      ['org-local-id', 'employee-local-A'],
+    );
+
+    // ...and must not then be overwritten by the fresh server version either.
+    const insertCalls = db.runAsync.mock.calls.filter(([sql]) =>
+      sql.startsWith('INSERT OR REPLACE INTO employees'),
+    );
+    expect(insertCalls).toHaveLength(0);
+  });
+
+  it('replaceEmployeesForOrganizationPreservingPending issues a plain DELETE when protectedLocalIds is empty', async () => {
+    const db = createMockDb();
+    db.getFirstAsync.mockResolvedValue({ local_id: 'org-local-id' });
+    const repo = createOrganizationsRepository(db);
+
+    await repo.replaceEmployeesForOrganizationPreservingPending(
+      7,
+      [{ id: 6, organization_id: 7, full_name: 'C', position: 'Электрик', phone: '333', note: null }],
+      new Set(),
+    );
+
+    expect(db.runAsync).toHaveBeenCalledWith(
+      'DELETE FROM employees WHERE organization_local_id = ?;',
+      ['org-local-id'],
+    );
+  });
+
   it('removeEmployeeByServerId deletes the employee row', async () => {
     const db = createMockDb();
     const repo = createOrganizationsRepository(db);

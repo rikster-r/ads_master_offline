@@ -22,6 +22,11 @@ export interface OrganizationsRepository {
     organizationServerId: number,
     employees: Employee[],
   ): Promise<void>;
+  replaceEmployeesForOrganizationPreservingPending(
+    organizationServerId: number,
+    employees: Employee[],
+    protectedLocalIds: Set<string>,
+  ): Promise<void>;
   removeEmployeeByServerId(employeeServerId: number): Promise<void>;
   removeByServerId(serverId: number): Promise<void>;
 }
@@ -171,6 +176,73 @@ export function createOrganizationsRepository(db: SqlExecutor): OrganizationsRep
         ]);
         for (const employee of employees) {
           const existingLocalId = existingLocalIdByServerId.get(employee.id) ?? null;
+          const row = employeeToRow(employee, organizationLocalId, existingLocalId);
+          const columns = Object.keys(row);
+          await db.runAsync(
+            `INSERT OR REPLACE INTO employees (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')});`,
+            columns.map((c) => row[c]),
+          );
+        }
+      });
+    },
+
+    // Same shape as replaceEmployeesForOrganization above (see its comment for
+    // why the local_id lookup must happen before the DELETE), but used by Pull
+    // instead: employees/organizations carry no server updated_at, so an
+    // offline-created-but-never-synced employee (server_id null) can't be
+    // told apart from "deleted on the server" by data alone — it simply won't
+    // appear in any server-returned list. The plain replace above would wipe
+    // it out. Here the caller (Pull) passes the local_ids of such pending
+    // employees so they're excluded from the DELETE, and — just as
+    // importantly — skipped in the subsequent INSERT OR REPLACE loop too:
+    // otherwise a protected row that happens to share a server_id with an
+    // incoming server employee would survive the delete only to be
+    // immediately overwritten by the server's version, which isn't "local
+    // wins" at all.
+    async replaceEmployeesForOrganizationPreservingPending(
+      organizationServerId,
+      employees,
+      protectedLocalIds,
+    ) {
+      const orgRow = await db.getFirstAsync<{ local_id: string }>(
+        'SELECT local_id FROM organizations WHERE server_id = ?;',
+        [organizationServerId],
+      );
+      if (!orgRow) return;
+      const organizationLocalId = orgRow.local_id;
+
+      const existingEmployees = await db.getAllAsync<{
+        local_id: string;
+        server_id: number | null;
+      }>('SELECT local_id, server_id FROM employees WHERE organization_local_id = ?;', [
+        organizationLocalId,
+      ]);
+      const existingLocalIdByServerId = new Map(
+        existingEmployees
+          .filter((e) => e.server_id !== null)
+          .map((e) => [e.server_id as number, e.local_id]),
+      );
+
+      await db.withTransactionAsync(async () => {
+        if (protectedLocalIds.size > 0) {
+          const protectedIds = Array.from(protectedLocalIds);
+          const placeholders = protectedIds.map(() => '?').join(', ');
+          await db.runAsync(
+            `DELETE FROM employees WHERE organization_local_id = ? AND local_id NOT IN (${placeholders});`,
+            [organizationLocalId, ...protectedIds],
+          );
+        } else {
+          await db.runAsync('DELETE FROM employees WHERE organization_local_id = ?;', [
+            organizationLocalId,
+          ]);
+        }
+        for (const employee of employees) {
+          const existingLocalId = existingLocalIdByServerId.get(employee.id) ?? null;
+          if (existingLocalId !== null && protectedLocalIds.has(existingLocalId)) {
+            // Survived the DELETE precisely because it's protected — must not
+            // then be overwritten by the fresh server version.
+            continue;
+          }
           const row = employeeToRow(employee, organizationLocalId, existingLocalId);
           const columns = Object.keys(row);
           await db.runAsync(
