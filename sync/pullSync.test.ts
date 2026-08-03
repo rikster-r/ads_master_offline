@@ -423,6 +423,7 @@ describe('pullOrganizationsAndEmployees', () => {
 
 function createFakeLookupRepository<T>(
   items: T[],
+  onReplaceAll?: () => void,
 ): LookupRepository<T> & { replaceAllCalls: T[][] } {
   return {
     replaceAllCalls: [],
@@ -431,11 +432,14 @@ function createFakeLookupRepository<T>(
     },
     async replaceAll(newItems: T[]) {
       this.replaceAllCalls.push(newItems);
+      onReplaceAll?.();
     },
   };
 }
 
-function createFakeSyncMetaRepository(): SyncMetaRepository & {
+function createFakeSyncMetaRepository(
+  onSet?: () => void,
+): SyncMetaRepository & {
   setCalls: Array<{ key: string; value: string }>;
 } {
   return {
@@ -445,6 +449,7 @@ function createFakeSyncMetaRepository(): SyncMetaRepository & {
     },
     async set(key: string, value: string) {
       this.setCalls.push({ key, value });
+      onSet?.();
     },
   };
 }
@@ -460,10 +465,18 @@ describe('pullSync', () => {
     const addressTypes: AddressType[] = [{ id: 1, name: 'Type 1' }];
     const resourceOrganizations: ResourceOrganization[] = [{ id: 1, name: 'Resource Org 1' }];
 
-    const branchesRepo = createFakeLookupRepository<Branch>([]);
-    const schedulesRepo = createFakeLookupRepository<Schedule>([]);
-    const addressTypesRepo = createFakeLookupRepository<AddressType>([]);
-    const resourceOrganizationsRepo = createFakeLookupRepository<ResourceOrganization>([]);
+    const branchesRepo = createFakeLookupRepository<Branch>([], () =>
+      callOrder.push('lookup:branches'),
+    );
+    const schedulesRepo = createFakeLookupRepository<Schedule>([], () =>
+      callOrder.push('lookup:schedules'),
+    );
+    const addressTypesRepo = createFakeLookupRepository<AddressType>([], () =>
+      callOrder.push('lookup:addressTypes'),
+    );
+    const resourceOrganizationsRepo = createFakeLookupRepository<ResourceOrganization>([], () =>
+      callOrder.push('lookup:resourceOrganizations'),
+    );
 
     const localOrgs: LocalOrganization[] = [
       { id: 1, name: 'Acme', local_id: 'srv:1' },
@@ -491,7 +504,7 @@ describe('pullSync', () => {
     const houseDetail: HouseDetailed = { id: 5, updated_at: '2026-02-01T00:00:00Z' } as HouseDetailed;
 
     const db = createFakeDb([]);
-    const syncMetaRepository = createFakeSyncMetaRepository();
+    const syncMetaRepository = createFakeSyncMetaRepository(() => callOrder.push('syncMeta'));
 
     const responses: Record<string, unknown> = {
       '/branches': branches,
@@ -533,7 +546,15 @@ describe('pullSync', () => {
     expect(addressTypesRepo.replaceAllCalls).toEqual([addressTypes]);
     expect(resourceOrganizationsRepo.replaceAllCalls).toEqual([resourceOrganizations]);
 
-    expect(callOrder).toEqual(['organizations', 'houses']);
+    expect(callOrder).toEqual([
+      'lookup:branches',
+      'lookup:schedules',
+      'lookup:addressTypes',
+      'lookup:resourceOrganizations',
+      'organizations',
+      'houses',
+      'syncMeta',
+    ]);
 
     expect(organizationsRepo.upserted).toEqual([orgDetail]);
     expect(housesRepo.upserted.map((h) => h.id)).toEqual([5]);
