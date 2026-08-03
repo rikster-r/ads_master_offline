@@ -983,3 +983,44 @@ describe('pushQueue', () => {
     ]);
   });
 });
+
+describe('trySyncLock / releaseSyncLock (shared single-flight mutex)', () => {
+  beforeEach(() => {
+    jest.resetModules();
+  });
+
+  it('acts as a basic mutex: first trySyncLock() succeeds, a second concurrent call fails, and after releaseSyncLock() a new call succeeds again', () => {
+    const { trySyncLock, releaseSyncLock } = require('./pushQueue');
+
+    expect(trySyncLock()).toBe(true);
+    // Lock is already held — a second caller must be turned away.
+    expect(trySyncLock()).toBe(false);
+    // Still held — releasing once is enough to free it for the next caller.
+    expect(trySyncLock()).toBe(false);
+
+    releaseSyncLock();
+
+    expect(trySyncLock()).toBe(true);
+  });
+
+  it('is the SAME lock that pushQueue() itself uses: holding it via trySyncLock() directly makes a concurrent pushQueue() call a no-op', async () => {
+    const state = createFakeState();
+    state.houses.set('h-1', { local_id: 'h-1', server_id: 10, dirty: 0 });
+    state.pendingOperations.push(makeOp({ id: 1 }));
+    const db = createFakeDb(state);
+    setupModules(db, 'token');
+
+    const httpClient = require('./httpClient');
+    httpClient.apiPutJson.mockResolvedValue({ ok: true, data: {} });
+
+    const { pushQueue, trySyncLock, releaseSyncLock } = require('./pushQueue');
+
+    expect(trySyncLock()).toBe(true);
+    await pushQueue();
+    expect(httpClient.apiPutJson).not.toHaveBeenCalled();
+
+    releaseSyncLock();
+    await pushQueue();
+    expect(httpClient.apiPutJson).toHaveBeenCalledTimes(1);
+  });
+});

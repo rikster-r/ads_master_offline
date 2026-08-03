@@ -4,25 +4,46 @@ jest.mock('./pullSync', () => ({
   pullSync: jest.fn(),
 }));
 
-jest.mock('./pushQueue', () => ({
-  pushQueue: jest.fn(),
-}));
+// syncCycle.ts no longer owns its own single-flight flag — it shares the
+// lock exported by pushQueue.ts (trySyncLock/releaseSyncLock) and calls the
+// raw, unguarded push-pass function directly (not the guarded pushQueue()
+// wrapper). These tests mock all three symbols with a small in-memory mutex
+// that mirrors the real one in pushQueue.ts, so the tests below can keep
+// verifying syncCycle's own ordering/concurrency behavior without pulling in
+// pushQueue's DB/HTTP machinery. The real mutex implementation itself is
+// covered by pushQueue.test.ts; the fact that pushQueue() and runSyncCycle()
+// truly share ONE lock (not two look-alike ones) is covered separately below,
+// by the unmocked integration test.
+jest.mock('./pushQueue', () => {
+  let locked = false;
+  return {
+    trySyncLock: jest.fn(() => {
+      if (locked) return false;
+      locked = true;
+      return true;
+    }),
+    releaseSyncLock: jest.fn(() => {
+      locked = false;
+    }),
+    runPushQueuePass: jest.fn(),
+  };
+});
 
 describe('syncCycle', () => {
   beforeEach(() => {
     jest.resetModules();
   });
 
-  it('calls pullSync before pushQueue', async () => {
+  it('calls pullSync before runPushQueuePass', async () => {
     const { pullSync } = require('./pullSync');
-    const { pushQueue } = require('./pushQueue');
+    const { runPushQueuePass } = require('./pushQueue');
     const callOrder: string[] = [];
 
     pullSync.mockImplementation(async () => {
       callOrder.push('pullSync');
     });
-    pushQueue.mockImplementation(async () => {
-      callOrder.push('pushQueue');
+    runPushQueuePass.mockImplementation(async () => {
+      callOrder.push('runPushQueuePass');
     });
 
     const { runSyncCycle } = require('./syncCycle');
@@ -30,15 +51,15 @@ describe('syncCycle', () => {
     const mockDeps = {} as PullSyncDeps;
     await runSyncCycle(mockDeps);
 
-    expect(callOrder).toEqual(['pullSync', 'pushQueue']);
+    expect(callOrder).toEqual(['pullSync', 'runPushQueuePass']);
   });
 
   it('passes the deps argument to pullSync', async () => {
     const { pullSync } = require('./pullSync');
-    const { pushQueue } = require('./pushQueue');
+    const { runPushQueuePass } = require('./pushQueue');
 
     pullSync.mockImplementation(async () => {});
-    pushQueue.mockImplementation(async () => {});
+    runPushQueuePass.mockImplementation(async () => {});
 
     const { runSyncCycle } = require('./syncCycle');
 
@@ -50,14 +71,14 @@ describe('syncCycle', () => {
 
   it('single-flight: a second concurrent call to runSyncCycle while one is running is a no-op', async () => {
     const { pullSync } = require('./pullSync');
-    const { pushQueue } = require('./pushQueue');
+    const { runPushQueuePass } = require('./pushQueue');
 
     let resolvePull: () => void;
     const pullPending = new Promise<void>((resolve) => {
       resolvePull = resolve;
     });
     pullSync.mockImplementation(() => pullPending);
-    pushQueue.mockImplementation(async () => {});
+    runPushQueuePass.mockImplementation(async () => {});
 
     const { runSyncCycle } = require('./syncCycle');
 
@@ -71,15 +92,15 @@ describe('syncCycle', () => {
     await second;
 
     expect(pullSync).toHaveBeenCalledTimes(1);
-    expect(pushQueue).toHaveBeenCalledTimes(1);
+    expect(runPushQueuePass).toHaveBeenCalledTimes(1);
   });
 
   it('releases the single-flight guard in the finally block, allowing subsequent calls to proceed', async () => {
     const { pullSync } = require('./pullSync');
-    const { pushQueue } = require('./pushQueue');
+    const { runPushQueuePass } = require('./pushQueue');
 
     pullSync.mockImplementation(async () => {});
-    pushQueue.mockImplementation(async () => {});
+    runPushQueuePass.mockImplementation(async () => {});
 
     const { runSyncCycle } = require('./syncCycle');
 
@@ -88,22 +109,22 @@ describe('syncCycle', () => {
     // First cycle
     await runSyncCycle(mockDeps);
     expect(pullSync).toHaveBeenCalledTimes(1);
-    expect(pushQueue).toHaveBeenCalledTimes(1);
+    expect(runPushQueuePass).toHaveBeenCalledTimes(1);
 
     // Second cycle — should proceed, not be blocked
     await runSyncCycle(mockDeps);
     expect(pullSync).toHaveBeenCalledTimes(2);
-    expect(pushQueue).toHaveBeenCalledTimes(2);
+    expect(runPushQueuePass).toHaveBeenCalledTimes(2);
   });
 
   it('releases the guard via finally even when pullSync throws, so a later call still proceeds', async () => {
     const { pullSync } = require('./pullSync');
-    const { pushQueue } = require('./pushQueue');
+    const { runPushQueuePass } = require('./pushQueue');
 
     pullSync.mockImplementationOnce(async () => {
       throw new Error('boom');
     });
-    pushQueue.mockImplementation(async () => {});
+    runPushQueuePass.mockImplementation(async () => {});
 
     const { runSyncCycle } = require('./syncCycle');
 
@@ -119,5 +140,136 @@ describe('syncCycle', () => {
     // If guard wasn't released via finally, second call would be blocked (pullSync called once).
     // With proper finally handling, it should be called twice.
     expect(pullSync).toHaveBeenCalledTimes(2);
+  });
+});
+
+// Regression test for the bug this refactor fixes: pushQueue.ts and
+// syncCycle.ts used to each keep their OWN independent module-level
+// `isRunning` flag. queueOperation.ts calls pushQueue() directly
+// (fire-and-forget) after every online local write; useNetworkSync.ts calls
+// runSyncCycle() (Pull-then-Push) on launch/reconnect. Because the two
+// entry points checked DIFFERENT flags, a pushQueue() fired by a live edit
+// could race ahead of an in-flight runSyncCycle()'s Pull phase and push
+// stale/pre-conflict-resolution data. This suite deliberately does NOT mock
+// './pushQueue' — it uses the real module (real trySyncLock/releaseSyncLock,
+// real push-pass logic) alongside the real syncCycle.ts, faking only
+// pushQueue's own external dependencies (db, auth token, HTTP), the same way
+// pushQueue.test.ts does. It proves the two entry points now contend for one
+// shared lock.
+describe('syncCycle + pushQueue integration: shared single-flight lock', () => {
+  beforeEach(() => {
+    jest.resetModules();
+    // Use the REAL pushQueue.ts for this suite — the top-level jest.mock
+    // above stubs it out for the unit tests in the describe block above, but
+    // this suite needs the genuine trySyncLock/releaseSyncLock/pushQueue
+    // implementations to prove they're truly shared with syncCycle.ts.
+    jest.unmock('./pushQueue');
+  });
+
+  function makePendingOp() {
+    return {
+      id: 1,
+      method: 'PUT' as const,
+      endpoint_template: '/houses/h-1',
+      body_json: '{}',
+      created_at: 'A',
+      status: 'pending',
+      retry_count: 0,
+      last_error: null,
+      primary_entity_type: 'house' as const,
+      primary_entity_local_id: 'h-1',
+      affected_entities: JSON.stringify([{ type: 'house', localId: 'h-1' }]),
+    };
+  }
+
+  function setupRealPushQueueDeps(pendingOps: ReturnType<typeof makePendingOp>[]) {
+    jest.doMock('expo-secure-store', () => ({
+      getItemAsync: jest.fn().mockResolvedValue('token'),
+    }));
+
+    const apiPutJson = jest.fn().mockResolvedValue({ ok: true, data: {} });
+    jest.doMock('./httpClient', () => ({
+      apiPostJson: jest.fn(),
+      apiPutJson,
+      apiDeleteJson: jest.fn(),
+    }));
+
+    const fakeDb = {
+      execAsync: jest.fn(async () => {}),
+      getAllAsync: jest.fn(async (sql: string) => {
+        if (sql.includes('FROM pending_operations')) {
+          return pendingOps.filter((op) => op.status === 'pending');
+        }
+        return [];
+      }),
+      getFirstAsync: jest.fn(async (sql: string) => {
+        // Resolve the house's server_id immediately so the queued PUT is
+        // eligible to send on the very first pass.
+        if (sql.includes('SELECT server_id FROM')) return { server_id: 10 };
+        return null;
+      }),
+      runAsync: jest.fn(async () => ({ changes: 1, lastInsertRowId: 1 })),
+      withTransactionAsync: jest.fn(async (task: () => Promise<void>) => {
+        await task();
+      }),
+    };
+    jest.doMock('@/db/client', () => ({
+      getDb: jest.fn().mockResolvedValue(fakeDb),
+    }));
+    process.env.EXPO_PUBLIC_API_URL = 'https://api.test';
+
+    return { apiPutJson };
+  }
+
+  it('a pushQueue() call fired while runSyncCycle is mid-flight (blocked in pullSync) is a no-op — the queued operation is not sent until the cycle finishes and releases the shared lock', async () => {
+    const pendingOps = [makePendingOp()];
+    const { apiPutJson } = setupRealPushQueueDeps(pendingOps);
+
+    let resolvePull: () => void;
+    const pullPending = new Promise<void>((resolve) => {
+      resolvePull = resolve;
+    });
+    jest.doMock('./pullSync', () => ({
+      pullSync: jest.fn(() => pullPending),
+    }));
+
+    const { runSyncCycle } = require('./syncCycle');
+    const { pushQueue } = require('./pushQueue');
+
+    const mockDeps = {} as PullSyncDeps;
+
+    // Start the cycle: it acquires the shared lock and is now blocked inside
+    // pullSync, i.e. BEFORE its own push phase has run — exactly the window
+    // the bug exploited.
+    const cyclePromise = runSyncCycle(mockDeps);
+
+    // Simulate queueOperation.ts's fire-and-forget pushQueue() call, made
+    // while the cycle above is still mid-Pull.
+    await pushQueue();
+
+    // The shared lock was already held by runSyncCycle — this direct
+    // pushQueue() call must have been turned away as a no-op, so the queued
+    // operation must NOT have been sent to the server yet.
+    expect(apiPutJson).not.toHaveBeenCalled();
+
+    // Now let the cycle's Pull phase finish; its own push phase runs next
+    // and finally sends the queued operation.
+    resolvePull!();
+    await cyclePromise;
+
+    expect(apiPutJson).toHaveBeenCalledTimes(1);
+  });
+
+  it('sanity check: with no cycle in flight, pushQueue() runs normally and sends the queued operation', async () => {
+    const pendingOps = [makePendingOp()];
+    const { apiPutJson } = setupRealPushQueueDeps(pendingOps);
+    jest.doMock('./pullSync', () => ({
+      pullSync: jest.fn(async () => {}),
+    }));
+
+    const { pushQueue } = require('./pushQueue');
+    await pushQueue();
+
+    expect(apiPutJson).toHaveBeenCalledTimes(1);
   });
 });

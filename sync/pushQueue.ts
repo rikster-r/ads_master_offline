@@ -33,13 +33,31 @@ let isRunning = false;
 
 // Single-flight: expo-sqlite/этот процесс всегда один, персистентный лок не
 // нужен — простой module-level флаг достаточен (см. спеку, "Single-flight").
-export async function pushQueue(): Promise<void> {
-  if (isRunning) return;
+//
+// Этот лок — единственный на весь модуль синхронизации: syncCycle.ts
+// (Pull, затем Push) переиспользует ИМЕННО эти trySyncLock/releaseSyncLock,
+// а не собственный флаг (спека, "Не более одного цикла одновременно —
+// переиспользуем существующий single-flight guard из pushQueue.ts"). Это
+// гарантирует, что прямой fire-and-forget вызов pushQueue() из
+// queueOperation.ts не может обогнать ещё не завершённую фазу Pull
+// запущенного runSyncCycle() — он просто увидит лок занятым и станет no-op,
+// а не отправит данные до resolveConflicts.
+export function trySyncLock(): boolean {
+  if (isRunning) return false;
   isRunning = true;
+  return true;
+}
+
+export function releaseSyncLock(): void {
+  isRunning = false;
+}
+
+export async function pushQueue(): Promise<void> {
+  if (!trySyncLock()) return;
   try {
-    await runPass();
+    await runPushQueuePass();
   } finally {
-    isRunning = false;
+    releaseSyncLock();
   }
 }
 
@@ -94,7 +112,12 @@ function substitute(text: string, localId: string, serverId: number, quoted: boo
   return text.split(needle).join(String(serverId));
 }
 
-async function runPass(): Promise<void> {
+// Exported (in addition to being used internally by the guarded pushQueue()
+// wrapper above) so syncCycle.ts can invoke the raw, unguarded push work
+// directly — it acquires the shared lock itself via trySyncLock() before
+// calling this, so going through the guarded pushQueue() wrapper here too
+// would deadlock/no-op against its own already-held lock.
+export async function runPushQueuePass(): Promise<void> {
   const db = await getDb();
   const token = await SecureStore.getItemAsync('authToken');
   if (!token) return;
