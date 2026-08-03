@@ -2,10 +2,10 @@ import { GeistText } from '@/components/GeistText';
 import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
 import { View, StyleSheet, TouchableOpacity, Alert } from 'react-native';
-import { useUser } from '@/context/currentUser';
+import { queueOperation } from '@/sync/queueOperation';
 
 type EmployeeCardProps = {
-  item: Employee;
+  item: Employee & { local_id: string };
   mutateEmployees: () => Promise<void>;
 };
 
@@ -13,8 +13,6 @@ export const EmployeeCard: React.FC<EmployeeCardProps> = ({
   item,
   mutateEmployees,
 }) => {
-  const { token } = useUser();
-
   const handleDeletePress = () => {
     Alert.alert(
       'Удалить сотрудника',
@@ -26,20 +24,28 @@ export const EmployeeCard: React.FC<EmployeeCardProps> = ({
           style: 'destructive',
           onPress: async () => {
             try {
-              const res = await fetch(
-                `${process.env.EXPO_PUBLIC_API_URL}/employees/${item.id}`,
-                {
-                  method: 'DELETE',
-                  headers: {
-                    Authorization: `Bearer ${token}`,
-                    'Content-Type': 'application/json',
-                  },
-                }
-              );
+              if (!item.local_id) throw new Error('Сотрудник не загружен');
 
-              if (!res.ok) {
-                throw new Error('Delete failed');
-              }
+              await queueOperation({
+                primaryEntity: { type: 'employee', localId: item.local_id },
+                affectedEntities: [
+                  { type: 'employee', localId: item.local_id },
+                ],
+                method: 'DELETE',
+                endpointTemplate: `/employees/${item.local_id}`,
+                // No request body for a DELETE — queueOperation stores
+                // JSON.stringify(body ?? {}) so `undefined` here is safe and
+                // ends up as '{}' in pending_operations.body_json.
+                body: undefined,
+                applyLocally: async (db) => {
+                  // Employees are leaf entities — no child tables reference
+                  // them, so no cascade helper is needed here.
+                  await db.runAsync(
+                    'DELETE FROM employees WHERE local_id = ?;',
+                    [item.local_id],
+                  );
+                },
+              });
 
               await mutateEmployees();
             } catch (e) {
@@ -47,6 +53,7 @@ export const EmployeeCard: React.FC<EmployeeCardProps> = ({
                 'Ошибка',
                 'Не удалось удалить сотрудника. Попробуйте снова.'
               );
+              console.error('Delete error:', e);
             }
           },
         },
