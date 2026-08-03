@@ -2,14 +2,10 @@ import React, { useState } from 'react';
 import { View, StyleSheet, Alert } from 'react-native';
 import { BottomSheetModal } from '@gorhom/bottom-sheet';
 import { LabeledInput, FormSection } from '../formComponents';
-import { useUser } from '@/context/currentUser';
 import BottomSheetForm from '../BottomSheetForm';
-import { formatErrors } from '@/lib/errors';
 import { useLocalSearchParams } from 'expo-router';
-import {
-  createLiveRefreshDeps,
-  refreshOrganizationFromServer,
-} from '@/sync/refreshEntity';
+import { generateLocalId } from '@/lib/uuid';
+import { queueOperation } from '@/sync/queueOperation';
 
 interface FormErrors {
   [key: string]: string[];
@@ -39,7 +35,6 @@ const AddEmployeeBottomSheet = ({ bottomSheetRef, onClose, mutate }: Props) => {
 
   const [errors, setErrors] = useState<FormErrors>({});
   const [isCreating, setIsCreating] = useState(false);
-  const { token } = useUser();
 
   const updateField = <K extends keyof EmployeeFormData>(
     key: K,
@@ -89,35 +84,49 @@ const AddEmployeeBottomSheet = ({ bottomSheetRef, onClose, mutate }: Props) => {
 
     setIsCreating(true);
     try {
-      const response = await fetch(
-        `${process.env.EXPO_PUBLIC_API_URL}/organizations/${id}/employees`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify(formData),
+      const employeeLocalId = generateLocalId();
+
+      // `id` here is the organization's route param (app/organizations/
+      // [id].tsx, this bottom sheet is only reachable from there), which
+      // after Chunk 2 is already the organization's local_id — not a server
+      // id. Unlike Task 19/20, where the organization reference came from a
+      // dropdown and had to be resolved from a server_id first, there is no
+      // lookup to do here: `id` is used directly, both embedded in the
+      // endpoint template and listed in affectedEntities so pushQueue can
+      // resolve/block on it.
+      await queueOperation({
+        primaryEntity: { type: 'employee', localId: employeeLocalId },
+        affectedEntities: [
+          { type: 'employee', localId: employeeLocalId },
+          { type: 'organization', localId: id },
+        ],
+        method: 'POST',
+        endpointTemplate: `/organizations/${id}/employees`,
+        body: formData,
+        applyLocally: async (db) => {
+          // Column set mirrors employeeToRow (db/repositories/
+          // organizationMappers.ts) wherever a server-shaped equivalent
+          // exists, built directly from formData instead — employeeToRow
+          // itself can't be used here since it expects a full server-shaped
+          // Employee, which doesn't exist yet at creation time.
+          const employeeRow: Record<string, unknown> = {
+            local_id: employeeLocalId,
+            server_id: null,
+            organization_local_id: id,
+            full_name: formData.name,
+            position: formData.position,
+            phone: formData.phone,
+            note: formData.note.trim() || null,
+            dirty: 1,
+          };
+          const employeeColumns = Object.keys(employeeRow);
+
+          await db.runAsync(
+            `INSERT INTO employees (${employeeColumns.join(', ')}) VALUES (${employeeColumns.map(() => '?').join(', ')});`,
+            employeeColumns.map((c) => employeeRow[c]),
+          );
         },
-      );
-
-      if (!response.ok) {
-        if (response.status === 422) {
-          const errorData = await response.json();
-          const formattedErrors: FormErrors = formatErrors(errorData.errors);
-          setErrors(formattedErrors);
-          return;
-        }
-
-        throw new Error('Failed to create employee.');
-      }
-
-      try {
-        const refreshDeps = await createLiveRefreshDeps(token as string);
-        await refreshOrganizationFromServer(refreshDeps, parseInt(id));
-      } catch (refreshError) {
-        console.error('Failed to refresh local cache:', refreshError);
-      }
+      });
 
       await mutate();
       resetForm();
