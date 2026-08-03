@@ -1,5 +1,4 @@
 import { GeistText } from '@/components/GeistText';
-import { useUser } from '@/context/currentUser';
 import { useOrganizationDetails } from '@/hooks/useOrganizationDetails';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -14,7 +13,8 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { removeHouseLocally } from '@/sync/refreshEntity';
+import { queueOperation } from '@/sync/queueOperation';
+import { removeHouseCascade } from '@/db/repositories/housesRepository';
 
 export const EditOrgHouses = () => {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -22,7 +22,6 @@ export const EditOrgHouses = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const { houses, isLoading, mutateHouses } = useOrganizationDetails(id);
   const router = useRouter();
-  const { token } = useUser();
 
   const filteredHouses = useMemo(() => {
     if (!houses) return [];
@@ -40,7 +39,7 @@ export const EditOrgHouses = () => {
     return houses;
   }, [searchQuery, houses]);
 
-  const handleDelete = (houseId: number) => {
+  const handleDelete = (houseLocalId: string) => {
     Alert.alert('Удалить дом', 'Вы уверены, что хотите удалить этот дом?', [
       { text: 'Отмена', style: 'cancel' },
       {
@@ -48,25 +47,26 @@ export const EditOrgHouses = () => {
         style: 'destructive',
         onPress: async () => {
           try {
-            const response = await fetch(
-              `${process.env.EXPO_PUBLIC_API_URL}/houses/${houseId}`,
-              {
-                method: 'DELETE',
-                headers: {
-                  Authorization: `Bearer ${token}`,
-                  'Content-Type': 'application/json',
-                },
+            if (!houseLocalId) throw new Error('Дом не загружен');
+
+            await queueOperation({
+              primaryEntity: { type: 'house', localId: houseLocalId },
+              affectedEntities: [{ type: 'house', localId: houseLocalId }],
+              method: 'DELETE',
+              endpointTemplate: `/houses/${houseLocalId}`,
+              // No request body for a DELETE — queueOperation stores
+              // JSON.stringify(body ?? {}) so `undefined` here is safe and
+              // ends up as '{}' in pending_operations.body_json.
+              body: undefined,
+              applyLocally: async (db) => {
+                await removeHouseCascade(db, houseLocalId);
               },
-            );
-            if (!response.ok) throw new Error('Failed to delete house');
-            try {
-              await removeHouseLocally(houseId);
-            } catch (refreshError) {
-              console.error('Failed to refresh local cache:', refreshError);
-            }
+            });
+
             await mutateHouses();
           } catch (err) {
             Alert.alert('Ошибка', 'Не удалось удалить дом. Попробуйте снова.');
+            console.error('Delete error:', err);
           }
         },
       },
@@ -181,7 +181,7 @@ export const EditOrgHouses = () => {
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={styles.iconButton}
-                  onPress={() => handleDelete(house.id)}
+                  onPress={() => handleDelete(house.local_id)}
                 >
                   <Ionicons name="trash-outline" size={16} color="#FF3B30" />
                 </TouchableOpacity>
