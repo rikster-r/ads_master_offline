@@ -8,7 +8,6 @@ import {
 import { GeistText } from '@/components/GeistText';
 import { useUser } from '@/context/currentUser';
 import { useHouseDetails } from '@/hooks/useHouseDetails';
-import { formatErrors } from '@/lib/errors';
 import { fetcherWithToken } from '@/lib/fetcher';
 import useSWRNative from '@nandorojo/swr-react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -21,7 +20,7 @@ import {
 } from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { createLiveRefreshDeps, refreshHouseFromServer } from '@/sync/refreshEntity';
+import { queueOperation } from '@/sync/queueOperation';
 
 interface HouseOther {
   barrier: boolean;
@@ -65,7 +64,6 @@ const HouseEditExtrasScreen = ({ setHasUnsavedChanges }: Props) => {
     resource_organizations: [],
   });
 
-  const [errors, setErrors] = useState<Record<string, any>>({});
   const [isSaving, setIsSaving] = useState(false);
 
   // Fetch resource organizations
@@ -102,70 +100,67 @@ const HouseEditExtrasScreen = ({ setHasUnsavedChanges }: Props) => {
   const updateField = (field: keyof HouseOther, value: any) => {
     setFormData((prev) => ({ ...prev, [field]: value }));
     setHasUnsavedChanges(true);
-
-    // Clear error for this field
-    if (errors[field]) {
-      setErrors((prev) => {
-        const newErrors = { ...prev };
-        delete newErrors[field];
-        return newErrors;
-      });
-    }
   };
 
   const handleSave = async () => {
     setIsSaving(true);
 
     try {
-      const response = await fetch(
-        `${process.env.EXPO_PUBLIC_API_URL}/houses/${id}/extra`,
-        {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
+      if (!house) throw new Error('Дом не загружен');
+
+      await queueOperation({
+        primaryEntity: { type: 'house', localId: house.local_id },
+        affectedEntities: [{ type: 'house', localId: house.local_id }],
+        method: 'PUT',
+        endpointTemplate: `/houses/${house.local_id}/extra`,
+        body: {
+          other: {
+            barrier: formData.barrier,
+            barrier_not: formData.barrier_not || null,
+            basement: formData.basement,
+            basement_not: formData.basement_not || null,
+            technical_floor: formData.technical_floor,
+            technical_floor_not: formData.technical_floor_not || null,
+            vru: formData.vru || null,
+            dhw: formData.dhw || null,
+            cws: formData.cws || null,
+            heating_unit: formData.heating_unit || null,
+            pump: formData.pump || null,
+            // resource_organizations is write-only per 001_initial.ts's
+            // migration comment: the GET response never returns it, so
+            // there is nowhere in the local `houses` row to store it (no
+            // join table exists in Plan 1's schema). Pass it through
+            // unchanged in the body and don't attempt to persist it locally.
+            resource_organizations:
+              formData.resource_organizations.length > 0
+                ? formData.resource_organizations.map((id) => parseInt(id))
+                : null,
           },
-          body: JSON.stringify({
-            other: {
-              barrier: formData.barrier,
-              barrier_not: formData.barrier_not || null,
-              basement: formData.basement,
-              basement_not: formData.basement_not || null,
-              technical_floor: formData.technical_floor,
-              technical_floor_not: formData.technical_floor_not || null,
-              vru: formData.vru || null,
-              dhw: formData.dhw || null,
-              cws: formData.cws || null,
-              heating_unit: formData.heating_unit || null,
-              pump: formData.pump || null,
-              resource_organizations:
-                formData.resource_organizations.length > 0
-                  ? formData.resource_organizations.map((id) => parseInt(id))
-                  : null,
-            },
-          }),
         },
-      );
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        if (response.status === 422 && data.errors) {
-          const formattedErrors = formatErrors(data.errors);
-          setErrors(formattedErrors.other);
-          Alert.alert('Ошибка валидации', 'Проверьте введенные данные');
-        } else {
-          throw new Error(data.message || 'Ошибка при сохранении');
-        }
-        return;
-      }
-
-      try {
-        const refreshDeps = await createLiveRefreshDeps(token as string);
-        await refreshHouseFromServer(refreshDeps, parseInt(id));
-      } catch (refreshError) {
-        console.error('Failed to refresh local cache:', refreshError);
-      }
+        applyLocally: async (db) => {
+          // barrier_not/basement_not/technical_floor_not have no columns in
+          // the local `houses` table (see 001_initial.ts) — same accepted
+          // write-only gap as resource_organizations above, so they're sent
+          // in the body but not applied here.
+          await db.runAsync(
+            `UPDATE houses SET
+              barrier = ?, basement = ?, technical_floor = ?, vru = ?,
+              dhw = ?, cws = ?, heating_unit = ?, pump = ?, dirty = 1
+             WHERE local_id = ?;`,
+            [
+              formData.barrier ? 1 : 0,
+              formData.basement ? 1 : 0,
+              formData.technical_floor ? 1 : 0,
+              formData.vru || null,
+              formData.dhw || null,
+              formData.cws || null,
+              formData.heating_unit || null,
+              formData.pump || null,
+              house.local_id,
+            ],
+          );
+        },
+      });
 
       Alert.alert('Успешно', 'Дополнительная информация обновлена', [
         {
@@ -216,7 +211,6 @@ const HouseEditExtrasScreen = ({ setHasUnsavedChanges }: Props) => {
                 placeholder="Шлагбаум на въезде"
                 multiline
                 numberOfLines={3}
-                error={errors.barrier_not}
               />
             )}
 
@@ -236,7 +230,6 @@ const HouseEditExtrasScreen = ({ setHasUnsavedChanges }: Props) => {
                 placeholder="Отапливаемый подвал"
                 multiline
                 numberOfLines={3}
-                error={errors.basement_not}
               />
             )}
 
@@ -256,7 +249,6 @@ const HouseEditExtrasScreen = ({ setHasUnsavedChanges }: Props) => {
                 placeholder="Технический этаж между 8 и 9 этажами"
                 multiline
                 numberOfLines={3}
-                error={errors.technical_floor_not}
               />
             )}
           </FormSection>
@@ -269,7 +261,6 @@ const HouseEditExtrasScreen = ({ setHasUnsavedChanges }: Props) => {
               placeholder="ВРУ-1"
               multiline
               numberOfLines={3}
-              error={errors.vru}
             />
 
             <LabeledInput
@@ -279,7 +270,6 @@ const HouseEditExtrasScreen = ({ setHasUnsavedChanges }: Props) => {
               placeholder="Элеваторный узел"
               multiline
               numberOfLines={3}
-              error={errors.dhw}
             />
 
             <LabeledInput
@@ -289,7 +279,6 @@ const HouseEditExtrasScreen = ({ setHasUnsavedChanges }: Props) => {
               placeholder="Централизованное"
               multiline
               numberOfLines={3}
-              error={errors.cws}
             />
 
             <LabeledInput
@@ -299,7 +288,6 @@ const HouseEditExtrasScreen = ({ setHasUnsavedChanges }: Props) => {
               placeholder="Индивидуальный тепловой пункт"
               multiline
               numberOfLines={3}
-              error={errors.heating_unit}
             />
 
             <LabeledInput
@@ -309,7 +297,6 @@ const HouseEditExtrasScreen = ({ setHasUnsavedChanges }: Props) => {
               placeholder="Grundfos UPS 32-60"
               multiline
               numberOfLines={3}
-              error={errors.pump}
             />
           </FormSection>
 
@@ -335,7 +322,6 @@ const HouseEditExtrasScreen = ({ setHasUnsavedChanges }: Props) => {
                 }
                 placeholder="Выберите организации"
                 loading={resourceOrgsLoading}
-                error={errors.resource_organizations}
               />
             )}
           </FormSection>
