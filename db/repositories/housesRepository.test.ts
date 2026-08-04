@@ -503,4 +503,29 @@ describe('createHousesRepository', () => {
     expect(db.withTransactionAsync).not.toHaveBeenCalled();
     expect(db.runAsync).not.toHaveBeenCalled();
   });
+
+  it('getDetailByLocalId selects local_path alongside the other house_files columns', async () => {
+    const db = createMockDb();
+    db.getFirstAsync.mockResolvedValueOnce({ local_id: 'house-1' }); // house row
+    const repo = createHousesRepository(db);
+
+    await repo.getDetailByLocalId('house-1');
+
+    expect(db.getAllAsync).toHaveBeenCalledWith(
+      expect.stringContaining('local_path'),
+      ['house-1'],
+    );
+  });
+
+  it('setFileLocalPath writes the given path for the given file server_id', async () => {
+    const db = createMockDb();
+    const repo = createHousesRepository(db);
+
+    await repo.setFileLocalPath(900, 'file:///cache/900/photo.jpg');
+
+    expect(db.runAsync).toHaveBeenCalledWith(
+      expect.stringContaining('UPDATE house_files SET local_path = ? WHERE server_id = ?'),
+      ['file:///cache/900/photo.jpg', 900],
+    );
+  });
 });

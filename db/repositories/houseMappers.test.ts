@@ -123,6 +123,7 @@ describe('mapHouseDetailRow', () => {
         mime_type: 'image/jpeg',
         size: 2048,
         url: 'https://ads.demolongcat.ru/files/900',
+        local_path: null,
       },
     ]);
 

@@ -42,6 +42,7 @@ export interface HousesRepository {
   ): Promise<(House & { local_id: string })[]>;
   upsertFromServer(house: HouseDetailed): Promise<void>;
   removeByServerId(serverId: number): Promise<void>;
+  setFileLocalPath(fileServerId: number, localPath: string): Promise<void>;
 }
 
 // Shared by getDetailByServerId/getDetailByLocalId — both resolve a
@@ -74,7 +75,7 @@ async function fetchHouseDetailFromRow(db: SqlExecutor, row: HouseDetailRow) {
   );
 
   const files = await db.getAllAsync<HouseFileRow>(
-    'SELECT server_id, name, format, mime_type, size, url FROM house_files WHERE house_local_id = ?;',
+    'SELECT server_id, name, format, mime_type, size, url, local_path FROM house_files WHERE house_local_id = ?;',
     [localId],
   );
 
@@ -195,6 +196,13 @@ export function createHousesRepository(db: SqlExecutor): HousesRepository {
       await db.withTransactionAsync(async () => {
         await removeHouseCascade(db, row.local_id);
       });
+    },
+
+    async setFileLocalPath(fileServerId: number, localPath: string) {
+      await db.runAsync('UPDATE house_files SET local_path = ? WHERE server_id = ?;', [
+        localPath,
+        fileServerId,
+      ]);
     },
   };
 }

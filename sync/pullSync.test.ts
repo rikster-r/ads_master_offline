@@ -33,6 +33,7 @@ function createFakeHousesRepository(
     async removeByServerId(serverId: number) {
       this.removed.push(serverId);
     },
+    async setFileLocalPath() {},
   };
 }
 
@@ -215,6 +216,7 @@ function createFakeHousesRepositoryWithSummaries(
     },
     async upsertFromServer() {},
     async removeByServerId() {},
+    async setFileLocalPath() {},
   };
 }
 

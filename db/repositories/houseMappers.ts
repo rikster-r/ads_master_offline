@@ -67,6 +67,7 @@ export interface HouseFileRow {
   mime_type: string;
   size: number;
   url: string;
+  local_path: string | null;
 }
 
 export function mapHouseListRow(row: HouseListRow): House & { local_id: string } {

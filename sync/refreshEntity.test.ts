@@ -29,6 +29,7 @@ function createFakeHousesRepository(): HousesRepository & { upserted: HouseDetai
       this.upserted.push(house);
     },
     async removeByServerId() {},
+    async setFileLocalPath() {},
   };
 }
 
