@@ -844,6 +844,88 @@ describe('pullOrganizationsAndEmployees', () => {
       },
     ]);
   });
+
+  it('fetches organization details concurrently instead of one at a time', async () => {
+    const orgIds = [1, 2, 3, 4, 5, 6];
+    const organizationsRepo = createFakeOrganizationsRepository([]);
+    const db = createFakeDb([]);
+    let activeFetches = 0;
+    let maxActiveFetches = 0;
+
+    const fetchJson = (async <T,>(path: string): Promise<T> => {
+      if (path === '/organizations') {
+        return orgIds.map((id) => ({ id, name: `Org ${id}` })) as unknown as T;
+      }
+      activeFetches++;
+      maxActiveFetches = Math.max(maxActiveFetches, activeFetches);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      activeFetches--;
+      if (path.endsWith('/employees')) return [] as unknown as T;
+      const id = Number(path.replace('/organizations/', ''));
+      return {
+        id,
+        name: `Org ${id}`,
+        full_name: null,
+        address: null,
+        phones: [],
+        schedule_id: 1,
+        time_from: '08:00',
+        time_end: '17:00',
+        start_cooperation: '2020-01-01',
+        end_cooperation: null,
+        branch_id: 1,
+        note: null,
+      } as unknown as T;
+    }) as <T>(path: string) => Promise<T>;
+
+    await pullOrganizationsAndEmployees({ fetchJson, organizationsRepo, db });
+
+    expect(maxActiveFetches).toBeGreaterThan(1);
+    expect(organizationsRepo.upserted.map((o) => o.id).sort((a, b) => a - b)).toEqual(orgIds);
+  });
+
+  it('never calls organizationsRepo.upsertOrganizationFromServer concurrently, even while fetches overlap', async () => {
+    const orgIds = [1, 2, 3, 4];
+    const organizationsRepo = createFakeOrganizationsRepository([]);
+    let activeWrites = 0;
+    let sawOverlappingWrites = false;
+    organizationsRepo.upsertOrganizationFromServer = async (org) => {
+      activeWrites++;
+      if (activeWrites > 1) sawOverlappingWrites = true;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      organizationsRepo.upserted.push(org);
+      activeWrites--;
+    };
+    const db = createFakeDb([]);
+
+    const fetchJson = (async <T,>(path: string): Promise<T> => {
+      if (path === '/organizations') {
+        return orgIds.map((id) => ({ id, name: `Org ${id}` })) as unknown as T;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      if (path.endsWith('/employees')) return [] as unknown as T;
+      const id = Number(path.replace('/organizations/', ''));
+      return {
+        id,
+        name: `Org ${id}`,
+        full_name: null,
+        address: null,
+        phones: [],
+        schedule_id: 1,
+        time_from: '08:00',
+        time_end: '17:00',
+        start_cooperation: '2020-01-01',
+        end_cooperation: null,
+        branch_id: 1,
+        note: null,
+      } as unknown as T;
+    }) as <T>(path: string) => Promise<T>;
+
+    await pullOrganizationsAndEmployees({ fetchJson, organizationsRepo, db });
+
+    expect(sawOverlappingWrites).toBe(false);
+    expect(organizationsRepo.upserted).toHaveLength(4);
+  });
 });
 
 function createFakeLookupRepository<T>(

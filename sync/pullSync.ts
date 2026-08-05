@@ -134,35 +134,39 @@ export async function pullOrganizationsAndEmployees(deps: {
 
   const serverIds = new Set(summaries.map((s) => s.id));
 
-  for (const summary of summaries) {
-    const local = localOrgs.find((o) => o.id === summary.id);
-    // pendingKeys alone is not a complete "has an unsynced local edit" check:
-    // a composite op (see EditOrganization.tsx) writes dirty=1 to this
-    // organization's row synchronously, inside queueOperation's transaction,
-    // the moment it's queued — well before it's ever sent. If that op is
-    // later dropped WHOLESALE (its house ref conflicts in resolveConflicts,
-    // or the house it references is deleted server-side in pullHouses), the
-    // pending_operations row — and with it the organization ref that used to
-    // show up in pendingKeys — is gone too, even though the edit was NEVER
-    // sent to the server. dirty is the more fundamental signal (pushQueue.ts
-    // treats it the same way for houses) and must be checked on its own so
-    // this orphaned edit isn't silently overwritten by stale server data on
-    // the very next Pull cycle.
-    if (local && (pendingKeys.has(`organization:${local.local_id}`) || local.dirty === 1)) {
-      continue; // local always wins
-    }
+  // pendingKeys alone is not a complete "has an unsynced local edit" check:
+  // a composite op (see EditOrganization.tsx) writes dirty=1 to this
+  // organization's row synchronously, inside queueOperation's transaction,
+  // the moment it's queued — well before it's ever sent. If that op is
+  // later dropped WHOLESALE (its house ref conflicts in resolveConflicts,
+  // or the house it references is deleted server-side in pullHouses), the
+  // pending_operations row — and with it the organization ref that used to
+  // show up in pendingKeys — is gone too, even though the edit was NEVER
+  // sent to the server. dirty is the more fundamental signal (pushQueue.ts
+  // treats it the same way for houses) and must be checked on its own so
+  // this orphaned edit isn't silently overwritten by stale server data on
+  // the very next Pull cycle. Filtered up front (no network needed) so
+  // "local always wins" orgs never even get fetched below.
+  const toSync = summaries
+    .map((summary) => ({ summary, local: localOrgs.find((o) => o.id === summary.id) }))
+    .filter(
+      ({ local }) =>
+        !(local && (pendingKeys.has(`organization:${local.local_id}`) || local.dirty === 1)),
+    );
 
-    const detail = await deps.fetchJson<OrganizationDetailed>(`/organizations/${summary.id}`);
-    await deps.organizationsRepo.upsertOrganizationFromServer(detail);
-
-    const employees = await deps.fetchJson<Employee[]>(`/organizations/${summary.id}/employees`);
+  const writeLock = createMutex();
+  await mapWithConcurrency(toSync, FETCH_CONCURRENCY, async ({ summary, local }) => {
+    const [detail, employees] = await Promise.all([
+      deps.fetchJson<OrganizationDetailed>(`/organizations/${summary.id}`),
+      deps.fetchJson<Employee[]>(`/organizations/${summary.id}/employees`),
+    ]);
 
     // pendingKeys is keyed by LOCAL id, but the server employee list only has
     // server ids — there's no way to filter the server list directly. Instead
     // resolve the LOCAL employees already under this org (typed with
     // local_id, unlike a server-id-keyed lookup) and keep only the ones a
     // pending op actually references OR that are themselves dirty=1 — same
-    // orphaned-composite-op reasoning as the organization check above applies
+    // orphaned-composite-op reasoning as the organization filter above applies
     // per-employee (an employee ref can be dropped from the same op).
     const employeeDirtyFlags = local
       ? await deps.organizationsRepo.getEmployeeDirtyFlagsByOrganizationLocalId(local.local_id)
@@ -172,12 +176,16 @@ export async function pullOrganizationsAndEmployees(deps: {
         .filter((e) => pendingKeys.has(`employee:${e.local_id}`) || e.dirty === 1)
         .map((e) => e.local_id),
     );
-    await deps.organizationsRepo.replaceEmployeesForOrganizationPreservingPending(
-      summary.id,
-      employees,
-      protectedLocalIds,
-    );
-  }
+
+    await writeLock(async () => {
+      await deps.organizationsRepo.upsertOrganizationFromServer(detail);
+      await deps.organizationsRepo.replaceEmployeesForOrganizationPreservingPending(
+        summary.id,
+        employees,
+        protectedLocalIds,
+      );
+    });
+  });
 
   for (const local of localOrgs) {
     if (
