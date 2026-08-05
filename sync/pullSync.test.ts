@@ -1,8 +1,11 @@
 import { pullHouses, pullOrganizationsAndEmployees, pullSync, resolveConflicts } from './pullSync';
+import { cleanupStaleFiles } from './fileCache';
 import type { HousesRepository } from '@/db/repositories/housesRepository';
 import type { OrganizationsRepository } from '@/db/repositories/organizationsRepository';
 import type { SyncMetaRepository } from '@/db/repositories/syncMetaRepository';
 import type { SqlExecutor, SqlRunResult, EntityRef, LookupRepository } from '@/db/repositories/types';
+
+jest.mock('./fileCache', () => ({ cleanupStaleFiles: jest.fn() }));
 
 type LocalHouse = House & { local_id: string };
 
@@ -188,6 +191,28 @@ describe('pullHouses', () => {
 
     expect(housesRepo.removed).toEqual([5]);
     expect(db.deletedIds).toEqual([99]);
+  });
+
+  it('accumulates stale paths from every changed house and cleans them up once at the end', async () => {
+    const localHouses: LocalHouse[] = [
+      { local_id: 'h1', id: 1, updated_at: 'old' } as LocalHouse,
+    ];
+    const housesRepo = createFakeHousesRepository(localHouses);
+    housesRepo.upsertFromServer = async () => ['file:///cache/stale-1.jpg'];
+    const fetchJson = jest.fn((path: string) => {
+      if (path.startsWith('/houses?')) {
+        return Promise.resolve({
+          data: [{ id: 1, updated_at: 'new' }],
+          meta: { current_page: 1, last_page: 1 },
+        });
+      }
+      return Promise.resolve({ id: 1 });
+    }) as unknown as <T>(path: string) => Promise<T>;
+    const db = createFakeDb([]);
+
+    await pullHouses({ fetchJson, housesRepo, db });
+
+    expect(cleanupStaleFiles).toHaveBeenCalledWith(['file:///cache/stale-1.jpg']);
   });
 });
 

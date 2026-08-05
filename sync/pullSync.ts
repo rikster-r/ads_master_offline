@@ -17,6 +17,7 @@ import {
 } from '@/db/repositories/lookupRepositories';
 import { getDb } from '@/db/client';
 import { apiGetJson } from './httpClient';
+import { cleanupStaleFiles } from './fileCache';
 
 interface PaginatedHouses {
   data: House[];
@@ -68,13 +69,15 @@ export async function pullHouses(deps: {
     localHouses.filter((h) => h.id != null).map((h) => [h.id, h]),
   );
 
+  const stalePaths: string[] = [];
   for (const summary of summaries) {
     const local = localByServerId.get(summary.id);
     if (!local || local.updated_at !== summary.updated_at) {
       const detail = await deps.fetchJson<HouseDetailed>(`/houses/${summary.id}`);
-      await deps.housesRepo.upsertFromServer(detail);
+      stalePaths.push(...(await deps.housesRepo.upsertFromServer(detail)));
     }
   }
+  await cleanupStaleFiles(stalePaths);
 
   const serverIds = new Set(summaries.map((s) => s.id));
   for (const local of localHouses) {
