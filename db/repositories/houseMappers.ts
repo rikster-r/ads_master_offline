@@ -165,18 +165,23 @@ export function houseDetailToRow(
   organizationLocalId: string | null,
   existingLocalId?: string | null,
 ): Record<string, unknown> {
+  // The API types (global.d.ts) claim every one of these "descriptive"
+  // fields is always present, but in practice real house records can have
+  // any of them come back null/missing (full_address is geocoding-derived
+  // and already confirmed doing this — "NOT NULL constraint failed:
+  // houses.full_address" — and there's no reason to assume the rest of this
+  // group is any more reliable). All of them are NOT NULL columns
+  // (db/migrations/001_initial.ts) with no meaningful non-crashing default
+  // of their own, so every one is coerced here: '' for text, 0 for
+  // address_type_id (ids from the API start at 1, and the column has no FK
+  // constraint, so 0 safely reads back as "no type selected" rather than
+  // colliding with a real address type).
   return {
     local_id: existingLocalId ?? `srv:${house.id}`,
     server_id: house.id,
-    city: house.city,
-    street: house.street,
-    number: house.number,
-    // The API types claim full_address is always a string (global.d.ts), but
-    // it's geocoding-derived server-side and real house records can have it
-    // come back null (e.g. geocoding failure) — seen in practice as a
-    // "NOT NULL constraint failed: houses.full_address" crash on upsert.
-    // Coerced to '' here, the same fallback app/houses/create.tsx already
-    // uses for its own locally-approximated full_address.
+    city: house.city ?? '',
+    street: house.street ?? '',
+    number: house.number ?? '',
     full_address: house.full_address ?? '',
     region: house.region,
     area: house.area,
@@ -189,12 +194,12 @@ export function houseDetailToRow(
     square: house.square,
     intercom_code: house.intercom_code,
     key_location: house.key_location,
-    maintenance_from: house.maintenance_from,
-    maintenance_to: house.maintenance_to,
-    lat: house.lat,
-    long: house.long,
+    maintenance_from: house.maintenance_from ?? '',
+    maintenance_to: house.maintenance_to ?? '',
+    lat: house.lat ?? '',
+    long: house.long ?? '',
     organization_local_id: organizationLocalId,
-    address_type_id: house.address_type_id,
+    address_type_id: house.address_type_id ?? 0,
     commercial: house.commercial ? 1 : 0,
     note: house.note,
     created_at: house.created_at,

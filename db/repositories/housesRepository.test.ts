@@ -370,18 +370,26 @@ describe('createHousesRepository', () => {
     expect(insertIndex).toBeGreaterThan(deleteIndex);
   });
 
-  it('coerces a null full_address from the server to empty string instead of violating the NOT NULL column', async () => {
+  it('coerces every NOT NULL descriptive field that comes back null from the server, instead of violating its column constraint', async () => {
     const db = createMockDb();
     db.getFirstAsync.mockResolvedValue(null);
     const repo = createHousesRepository(db);
 
+    // Every field here is a NOT NULL column (db/migrations/001_initial.ts)
+    // fed straight from an API type that claims non-null but, per
+    // full_address's confirmed real-world crash, can't be trusted.
     const apiHouse = {
       id: 100,
       organization_id: null,
-      city: 'Москва',
-      street: 'ул. Ленина',
-      number: '5',
+      city: null,
+      street: null,
+      number: null,
       full_address: null,
+      maintenance_from: null,
+      maintenance_to: null,
+      lat: null,
+      long: null,
+      address_type_id: null,
       execpt_service_times: [],
       house_tariff: null,
       files: [],
@@ -397,9 +405,17 @@ describe('createHousesRepository', () => {
       .match(/INSERT OR REPLACE INTO houses \(([^)]+)\)/)![1]
       .split(',')
       .map((c) => c.trim());
-    const fullAddressIndex = columns.indexOf('full_address');
-    expect(fullAddressIndex).toBeGreaterThanOrEqual(0);
-    expect(houseInsert![1][fullAddressIndex]).toBe('');
+    const valueOf = (column: string) => houseInsert![1][columns.indexOf(column)];
+
+    expect(valueOf('city')).toBe('');
+    expect(valueOf('street')).toBe('');
+    expect(valueOf('number')).toBe('');
+    expect(valueOf('full_address')).toBe('');
+    expect(valueOf('maintenance_from')).toBe('');
+    expect(valueOf('maintenance_to')).toBe('');
+    expect(valueOf('lat')).toBe('');
+    expect(valueOf('long')).toBe('');
+    expect(valueOf('address_type_id')).toBe(0);
   });
 
   it('reuses an existing offline-created local_id instead of switching to srv:<id>, and uses it for house_tariffs/except_service_times/house_files too', async () => {
