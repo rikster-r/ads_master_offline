@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { GeistText } from '@/components/GeistText';
 import { UserPopover } from './UserPopover';
 import { useUser } from '@/context/currentUser';
+import { SyncStatusIndicator } from './SyncStatusIndicator';
 
 interface PageHeaderProps {
   title: string;
@@ -39,20 +40,23 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
             )}
           </View>
 
-          {showUserButton && (
-            <TouchableOpacity
-              style={styles.userButton}
-              onPress={() => {
-                setShowUserPopover(true);
-              }}
-            >
-              <Ionicons
-                name="person-circle-outline"
-                size={32}
-                color="#52525B"
-              />
-            </TouchableOpacity>
-          )}
+          <View style={styles.headerActions}>
+            <SyncStatusIndicator />
+            {showUserButton && (
+              <TouchableOpacity
+                style={styles.userButton}
+                onPress={() => {
+                  setShowUserPopover(true);
+                }}
+              >
+                <Ionicons
+                  name="person-circle-outline"
+                  size={32}
+                  color="#52525B"
+                />
+              </TouchableOpacity>
+            )}
+          </View>
         </View>
       </View>
       <UserPopover
@@ -92,5 +96,10 @@ const styles = StyleSheet.create({
   userButton: {
     padding: 4,
     borderRadius: 20,
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
 });
