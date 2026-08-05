@@ -20,6 +20,7 @@ import PagerView from 'react-native-pager-view';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { removeHouseCascade } from '@/db/repositories/housesRepository';
 import { useQueuedDelete } from '@/hooks/useQueuedDelete';
+import { cleanupStaleFiles } from '@/sync/fileCache';
 
 const HouseDetailPage = () => {
   const router = useRouter();
@@ -74,6 +75,7 @@ const HouseDetailPage = () => {
   };
 
   const handleDelete = () => {
+    let stalePaths: string[] = [];
     confirmDelete(() => {
       if (!house) throw new Error('Дом не загружен');
 
@@ -81,11 +83,14 @@ const HouseDetailPage = () => {
         localId: house.local_id,
         endpointTemplate: `/houses/${house.local_id}`,
         applyLocally: async (db) => {
-          await removeHouseCascade(db, house.local_id);
+          stalePaths = await removeHouseCascade(db, house.local_id);
         },
         baseUpdatedAt: house.id ? house.updated_at : undefined,
       };
-    }, () => router.back());
+    }, async () => {
+      await cleanupStaleFiles(stalePaths);
+      router.back();
+    });
   };
 
   if (isLoading) {
