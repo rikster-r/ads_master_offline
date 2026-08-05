@@ -5,7 +5,7 @@ import { isAdmin } from '@/lib/roles';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams } from 'expo-router';
 import { useVideoPlayer, VideoView } from 'expo-video';
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   ActivityIndicator,
   Linking,
@@ -71,6 +71,7 @@ const ViewHouseFiles = () => {
     number,
     string
   > | null>(null);
+  const latestRequestedFileIdRef = useRef<number | null>(null);
 
   const imageFiles = useMemo(
     () => (house?.files ?? []).filter((f) => f.mime_type?.startsWith('image/')),
@@ -118,13 +119,15 @@ const ViewHouseFiles = () => {
       return;
     }
 
-    const cacheDeps = await createLiveFileCacheDeps();
-    const uri = await ensureFileCached(
-      file.id,
-      file.file,
-      (file as HouseFile & { local_path: string | null }).local_path,
-      cacheDeps,
-    );
+    latestRequestedFileIdRef.current = file.id;
+    let uri = file.file;
+    try {
+      const cacheDeps = await createLiveFileCacheDeps();
+      uri = await ensureFileCached(file.id, file.file, file.local_path, cacheDeps);
+    } catch (e) {
+      console.error('Failed to resolve cached file, falling back to remote URL:', e);
+    }
+    if (latestRequestedFileIdRef.current !== file.id) return; // a newer tap superseded this one
 
     if (file.mime_type?.startsWith('video/')) {
       setSelectedVideo({ file, uri });
