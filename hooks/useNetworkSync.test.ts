@@ -404,7 +404,15 @@ describe('periodic sync timer', () => {
       await flush();
     });
 
-    expect(runSyncCycle).toHaveBeenCalled();
+    expect(runSyncCycle).toHaveBeenCalledTimes(1); // the immediate foreground call
+
+    mockedRunSyncCycle.mockClear();
+    await act(async () => {
+      jest.advanceTimersByTime(5 * 60 * 1000);
+      await flush();
+    });
+
+    expect(runSyncCycle).toHaveBeenCalled(); // proves the interval was actually recreated, not just the one-shot call
   });
 
   it('removes the AppState subscription on unmount', async () => {
@@ -419,5 +427,25 @@ describe('periodic sync timer', () => {
     });
 
     expect(appStateRemove).toHaveBeenCalled();
+  });
+
+  it('stops the interval timer (not just the AppState subscription) on unmount', async () => {
+    let renderer: ReturnType<typeof create> | undefined;
+    await act(async () => {
+      renderer = create(React.createElement(TestComponent));
+      await flush();
+    });
+    mockedRunSyncCycle.mockClear();
+
+    act(() => {
+      renderer?.unmount();
+    });
+
+    await act(async () => {
+      jest.advanceTimersByTime(5 * 60 * 1000);
+      await flush();
+    });
+
+    expect(runSyncCycle).not.toHaveBeenCalled();
   });
 });
