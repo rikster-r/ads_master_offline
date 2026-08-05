@@ -40,7 +40,7 @@ export interface HousesRepository {
   getSummariesByOrganizationLocalId(
     organizationLocalId: string,
   ): Promise<(House & { local_id: string })[]>;
-  upsertFromServer(house: HouseDetailed): Promise<void>;
+  upsertFromServer(house: HouseDetailed): Promise<string[]>; // returns stale local_paths to clean up (see sync/fileCache.ts's cleanupStaleFiles)
   removeByServerId(serverId: number): Promise<void>;
   setFileLocalPath(fileServerId: number, localPath: string): Promise<void>;
 }
@@ -141,6 +141,22 @@ export function createHousesRepository(db: SqlExecutor): HousesRepository {
       const row = houseDetailToRow(house, organizationLocalId, localId);
       const houseColumns = Object.keys(row);
 
+      // Read outside the transaction below — cheap, and diffing needs this
+      // "before" snapshot regardless of what the transaction ends up doing.
+      const existingFiles = await db.getAllAsync<{ server_id: number; url: string; local_path: string | null }>(
+        'SELECT server_id, url, local_path FROM house_files WHERE house_local_id = ?;',
+        [localId],
+      );
+      const existingByServerId = new Map(existingFiles.map((f) => [f.server_id, f]));
+      const incomingIds = new Set((house.files ?? []).map((f) => f.id));
+
+      const stalePaths: string[] = [];
+      for (const existing of existingFiles) {
+        if (!incomingIds.has(existing.server_id) && existing.local_path) {
+          stalePaths.push(existing.local_path);
+        }
+      }
+
       await db.withTransactionAsync(async () => {
         await db.runAsync(
           `INSERT OR REPLACE INTO houses (${houseColumns.join(', ')}) VALUES (${houseColumns.map(() => '?').join(', ')});`,
@@ -174,17 +190,29 @@ export function createHousesRepository(db: SqlExecutor): HousesRepository {
           );
         }
 
+        // Diff-aware: delete only files genuinely gone from the server list,
+        // and for files present in both, carry local_path forward only if the
+        // url is unchanged (a changed url means the underlying file content
+        // may have changed, so the old cached copy — if any — is stale too).
         await db.runAsync(
           'DELETE FROM house_files WHERE house_local_id = ?;',
           [localId],
         );
         for (const file of house.files ?? []) {
+          const existing = existingByServerId.get(file.id);
+          const preservedLocalPath =
+            existing && existing.url === file.file ? existing.local_path : null;
+          if (existing && existing.url !== file.file && existing.local_path) {
+            stalePaths.push(existing.local_path);
+          }
           await db.runAsync(
-            'INSERT OR REPLACE INTO house_files (server_id, house_local_id, name, format, mime_type, size, url, local_path) VALUES (?, ?, ?, ?, ?, ?, ?, NULL);',
-            [file.id, localId, file.name, file.format, file.mime_type, file.size, file.file],
+            'INSERT OR REPLACE INTO house_files (server_id, house_local_id, name, format, mime_type, size, url, local_path) VALUES (?, ?, ?, ?, ?, ?, ?, ?);',
+            [file.id, localId, file.name, file.format, file.mime_type, file.size, file.file, preservedLocalPath],
           );
         }
       });
+
+      return stalePaths;
     },
 
     async removeByServerId(serverId: number) {

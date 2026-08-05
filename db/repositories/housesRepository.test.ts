@@ -433,7 +433,7 @@ describe('createHousesRepository', () => {
       files: [],
     } as unknown as HouseDetailed;
 
-    await expect(repo.upsertFromServer(apiHouse)).resolves.toBeUndefined();
+    await expect(repo.upsertFromServer(apiHouse)).resolves.toEqual([]);
 
     const housesCall = db.runAsync.mock.calls.find(([sql]) =>
       sql.includes('INSERT OR REPLACE INTO houses'),
@@ -527,5 +527,105 @@ describe('createHousesRepository', () => {
       expect.stringContaining('UPDATE house_files SET local_path = ? WHERE server_id = ?'),
       ['file:///cache/900/photo.jpg', 900],
     );
+  });
+
+  describe('upsertFromServer file diffing', () => {
+    function existingFilesRow(rows: { server_id: number; url: string; local_path: string | null }[]) {
+      return (sql: string) => {
+        if (sql.includes('SELECT server_id, url, local_path FROM house_files')) {
+          return Promise.resolve(rows);
+        }
+        return Promise.resolve([]);
+      };
+    }
+
+    it('preserves local_path for a file whose server_id and url are unchanged, and does not report it as stale', async () => {
+      const db = createMockDb();
+      db.getFirstAsync.mockResolvedValue(null);
+      db.getAllAsync.mockImplementation(
+        existingFilesRow([{ server_id: 900, url: 'https://ads.example.com/files/900', local_path: 'file:///cache/900.jpg' }]),
+      );
+      const repo = createHousesRepository(db);
+
+      const apiHouse = {
+        id: 100,
+        execpt_service_times: [],
+        files: [{ id: 900, name: 'a.jpg', format: 'jpg', mime_type: 'image/jpeg', size: 1, file: 'https://ads.example.com/files/900' }],
+      } as unknown as HouseDetailed;
+
+      const stalePaths = await repo.upsertFromServer(apiHouse);
+
+      expect(stalePaths).not.toContain('file:///cache/900.jpg');
+      const insertCall = db.runAsync.mock.calls.find(([sql]) => sql.includes('INSERT OR REPLACE INTO house_files'));
+      expect(insertCall![1]).toContain('file:///cache/900.jpg'); // local_path carried forward, not NULL
+    });
+
+    it('reports local_path as stale, and does not carry it forward, for a file removed from the server list', async () => {
+      const db = createMockDb();
+      db.getFirstAsync.mockResolvedValue(null);
+      db.getAllAsync.mockImplementation(
+        existingFilesRow([{ server_id: 900, url: 'https://ads.example.com/files/900', local_path: 'file:///cache/900.jpg' }]),
+      );
+      const repo = createHousesRepository(db);
+
+      const apiHouse = { id: 100, execpt_service_times: [], files: [] } as unknown as HouseDetailed;
+
+      const stalePaths = await repo.upsertFromServer(apiHouse);
+
+      expect(stalePaths).toEqual(['file:///cache/900.jpg']);
+    });
+
+    it('inserts a new file with local_path NULL and does not report it as stale', async () => {
+      const db = createMockDb();
+      db.getFirstAsync.mockResolvedValue(null);
+      db.getAllAsync.mockImplementation(existingFilesRow([]));
+      const repo = createHousesRepository(db);
+
+      const apiHouse = {
+        id: 100,
+        execpt_service_times: [],
+        files: [{ id: 901, name: 'b.jpg', format: 'jpg', mime_type: 'image/jpeg', size: 1, file: 'https://ads.example.com/files/901' }],
+      } as unknown as HouseDetailed;
+
+      const stalePaths = await repo.upsertFromServer(apiHouse);
+
+      expect(stalePaths).toEqual([]);
+      const insertCall = db.runAsync.mock.calls.find(([sql]) => sql.includes('INSERT OR REPLACE INTO house_files'));
+      expect(insertCall![1]).toContain(null);
+    });
+
+    it('treats a changed url for the same server_id as stale (old local_path reported, not carried forward)', async () => {
+      const db = createMockDb();
+      db.getFirstAsync.mockResolvedValue(null);
+      db.getAllAsync.mockImplementation(
+        existingFilesRow([{ server_id: 900, url: 'https://ads.example.com/files/OLD', local_path: 'file:///cache/900-old.jpg' }]),
+      );
+      const repo = createHousesRepository(db);
+
+      const apiHouse = {
+        id: 100,
+        execpt_service_times: [],
+        files: [{ id: 900, name: 'a.jpg', format: 'jpg', mime_type: 'image/jpeg', size: 1, file: 'https://ads.example.com/files/NEW' }],
+      } as unknown as HouseDetailed;
+
+      const stalePaths = await repo.upsertFromServer(apiHouse);
+
+      expect(stalePaths).toEqual(['file:///cache/900-old.jpg']);
+      const insertCall = db.runAsync.mock.calls.find(([sql]) => sql.includes('INSERT OR REPLACE INTO house_files'));
+      expect(insertCall![1]).toContain(null); // new local_path is NULL, not the old cached path
+    });
+
+    it('never calls FileSystem/expo-file-system directly — disk cleanup is the caller\'s job via the returned list', async () => {
+      // Regression test for the second design-spec review finding: disk I/O
+      // inside this function would run inside a SQLite transaction, including
+      // (via removeHouseCascade, a later task) one opened by the offline-write-queue.
+      // There is no expo-file-system import in this file at all — this test
+      // documents that invariant so a future change can't silently reintroduce it.
+      const housesRepositorySource = require('fs').readFileSync(
+        require.resolve('./housesRepository.ts'),
+        'utf8',
+      );
+      expect(housesRepositorySource).not.toMatch(/expo-file-system/);
+    });
   });
 });
