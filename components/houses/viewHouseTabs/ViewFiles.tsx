@@ -5,7 +5,7 @@ import { isAdmin } from '@/lib/roles';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams } from 'expo-router';
 import { useVideoPlayer, VideoView } from 'expo-video';
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   ActivityIndicator,
   Linking,
@@ -19,6 +19,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import ImageViewing from 'react-native-image-viewing';
+import { ensureFileCached, createLiveFileCacheDeps } from '@/sync/fileCache';
 
 const VideoModal = ({
   file,
@@ -66,6 +67,10 @@ const ViewHouseFiles = () => {
     file: HouseFile;
     uri: string;
   } | null>(null);
+  const [resolvedImageUris, setResolvedImageUris] = useState<Record<
+    number,
+    string
+  > | null>(null);
 
   const imageFiles = useMemo(
     () => (house?.files ?? []).filter((f) => f.mime_type?.startsWith('image/')),
@@ -73,9 +78,13 @@ const ViewHouseFiles = () => {
   );
 
   const imageViewerImages = useMemo(
-    () => imageFiles.map((f) => ({ uri: f.file })),
-    [imageFiles],
+    () => imageFiles.map((f) => ({ uri: resolvedImageUris?.[f.id] ?? f.file })),
+    [imageFiles, resolvedImageUris],
   );
+
+  useEffect(() => {
+    setResolvedImageUris(null);
+  }, [id]);
 
   const getFileIcon = (mime: string) => {
     if (mime?.startsWith('image/')) return 'image-outline';
@@ -84,21 +93,46 @@ const ViewHouseFiles = () => {
     return 'document-outline';
   };
 
+  const openImageGallery = async (file: HouseFile) => {
+    const idx = imageFiles.findIndex((f) => f.id === file.id);
+    setImageViewerIndex(idx >= 0 ? idx : 0);
+    setImageViewerOpen(true);
+
+    if (resolvedImageUris) return; // already resolved for this house's gallery
+
+    const cacheDeps = await createLiveFileCacheDeps();
+    const entries = await Promise.all(
+      imageFiles.map(async (f) => {
+        const localPath = (f as HouseFile & { local_path: string | null })
+          .local_path;
+        const uri = await ensureFileCached(f.id, f.file, localPath, cacheDeps);
+        return [f.id, uri] as const;
+      }),
+    );
+    setResolvedImageUris(Object.fromEntries(entries));
+  };
+
   const handleFilePress = async (file: HouseFile) => {
     if (file.mime_type?.startsWith('image/')) {
-      const idx = imageFiles.findIndex((f) => f.id === file.id);
-      setImageViewerIndex(idx >= 0 ? idx : 0);
-      setImageViewerOpen(true);
+      openImageGallery(file);
       return;
     }
 
+    const cacheDeps = await createLiveFileCacheDeps();
+    const uri = await ensureFileCached(
+      file.id,
+      file.file,
+      (file as HouseFile & { local_path: string | null }).local_path,
+      cacheDeps,
+    );
+
     if (file.mime_type?.startsWith('video/')) {
-      setSelectedVideo({ file, uri: file.file });
+      setSelectedVideo({ file, uri });
       return;
     }
 
     try {
-      await Linking.openURL(file.file);
+      await Linking.openURL(uri);
     } catch (e) {
       console.error('Failed to open file', e);
     }
