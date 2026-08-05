@@ -21,11 +21,24 @@ const LIST_SELECT = `
 // and expo-sqlite doesn't support nested transactions, so this function must
 // never open one itself. It's the caller's responsibility to wrap this in a
 // transaction when one isn't already open (removeByServerId below does so).
-export async function removeHouseCascade(db: SqlExecutor, houseLocalId: string): Promise<void> {
+//
+// Only collects stale local_paths via cheap SQL and returns them — it must
+// never touch the filesystem itself, since it can run inside the
+// offline-write-queue's transaction (queueOperation.ts), which needs to stay
+// fast and crash-safe. Disk cleanup is the caller's job via the returned list.
+export async function removeHouseCascade(db: SqlExecutor, houseLocalId: string): Promise<string[]> {
+  const files = await db.getAllAsync<{ local_path: string | null }>(
+    'SELECT local_path FROM house_files WHERE house_local_id = ?;',
+    [houseLocalId],
+  );
+  const stalePaths = files.map((f) => f.local_path).filter((p): p is string => !!p);
+
   await db.runAsync('DELETE FROM house_files WHERE house_local_id = ?;', [houseLocalId]);
   await db.runAsync('DELETE FROM except_service_times WHERE house_local_id = ?;', [houseLocalId]);
   await db.runAsync('DELETE FROM house_tariffs WHERE house_local_id = ?;', [houseLocalId]);
   await db.runAsync('DELETE FROM houses WHERE local_id = ?;', [houseLocalId]);
+
+  return stalePaths;
 }
 
 export interface HousesRepository {

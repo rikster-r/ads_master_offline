@@ -1,5 +1,5 @@
 // db/repositories/housesRepository.test.ts
-import { createHousesRepository } from './housesRepository';
+import { createHousesRepository, removeHouseCascade } from './housesRepository';
 import type { SqlExecutor } from './types';
 
 function createMockDb(): jest.Mocked<SqlExecutor> {
@@ -627,5 +627,42 @@ describe('createHousesRepository', () => {
       );
       expect(housesRepositorySource).not.toMatch(/expo-file-system/);
     });
+  });
+});
+
+describe('removeHouseCascade', () => {
+  it('returns the local_paths of every house_files row it deletes', async () => {
+    const db = createMockDb();
+    db.getAllAsync.mockResolvedValue([
+      { local_path: 'file:///cache/900.jpg' },
+      { local_path: null },
+      { local_path: 'file:///cache/901.jpg' },
+    ]);
+
+    const stalePaths = await removeHouseCascade(db, 'house-1');
+
+    expect(stalePaths).toEqual(['file:///cache/900.jpg', 'file:///cache/901.jpg']);
+  });
+
+  it('still deletes house_files/except_service_times/house_tariffs/houses rows in the existing order', async () => {
+    const db = createMockDb();
+    db.getAllAsync.mockResolvedValue([]);
+
+    await removeHouseCascade(db, 'house-1');
+
+    const sqlCalls = db.runAsync.mock.calls.map(([sql]) => sql);
+    expect(sqlCalls[0]).toContain('DELETE FROM house_files');
+    expect(sqlCalls[1]).toContain('DELETE FROM except_service_times');
+    expect(sqlCalls[2]).toContain('DELETE FROM house_tariffs');
+    expect(sqlCalls[3]).toContain('DELETE FROM houses');
+  });
+
+  it('does not open its own transaction (remains transaction-agnostic for nested-transaction callers)', async () => {
+    const db = createMockDb();
+    db.getAllAsync.mockResolvedValue([]);
+
+    await removeHouseCascade(db, 'house-1');
+
+    expect(db.withTransactionAsync).not.toHaveBeenCalled();
   });
 });
