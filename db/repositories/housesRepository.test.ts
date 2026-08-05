@@ -1,6 +1,9 @@
 // db/repositories/housesRepository.test.ts
 import { createHousesRepository, removeHouseCascade } from './housesRepository';
 import type { SqlExecutor } from './types';
+import { cleanupStaleFiles } from '@/sync/fileCache';
+
+jest.mock('@/sync/fileCache', () => ({ cleanupStaleFiles: jest.fn() }));
 
 function createMockDb(): jest.Mocked<SqlExecutor> {
   return {
@@ -502,6 +505,17 @@ describe('createHousesRepository', () => {
 
     expect(db.withTransactionAsync).not.toHaveBeenCalled();
     expect(db.runAsync).not.toHaveBeenCalled();
+  });
+
+  it('removeByServerId calls cleanupStaleFiles with removeHouseCascade\'s result after its transaction commits', async () => {
+    const db = createMockDb();
+    db.getFirstAsync.mockResolvedValueOnce({ local_id: 'house-1' }); // the id lookup
+    db.getAllAsync.mockResolvedValue([{ local_path: 'file:///cache/900.jpg' }]); // removeHouseCascade's file read
+    const repo = createHousesRepository(db);
+
+    await repo.removeByServerId(100);
+
+    expect(cleanupStaleFiles).toHaveBeenCalledWith(['file:///cache/900.jpg']);
   });
 
   it('getDetailByLocalId selects local_path alongside the other house_files columns', async () => {

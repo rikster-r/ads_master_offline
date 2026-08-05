@@ -1,4 +1,5 @@
 import type { SqlExecutor } from './types';
+import { cleanupStaleFiles } from '@/sync/fileCache';
 import {
   mapHouseListRow,
   mapHouseDetailRow,
@@ -243,9 +244,11 @@ export function createHousesRepository(db: SqlExecutor): HousesRepository {
         [serverId],
       );
       if (!row) return;
+      let stalePaths: string[] = [];
       await db.withTransactionAsync(async () => {
-        await removeHouseCascade(db, row.local_id);
+        stalePaths = await removeHouseCascade(db, row.local_id);
       });
+      await cleanupStaleFiles(stalePaths);
     },
 
     async setFileLocalPath(fileServerId: number, localPath: string) {
