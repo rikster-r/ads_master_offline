@@ -256,6 +256,71 @@ describe('pullHouses', () => {
 
     expect(cleanupStaleFiles).toHaveBeenCalledWith(['file:///cache/stale-1.jpg']);
   });
+
+  it('fetches changed-house details concurrently instead of one at a time', async () => {
+    const houseIds = [1, 2, 3, 4, 5, 6];
+    const localHouses: LocalHouse[] = houseIds.map(
+      (id) => ({ local_id: `h${id}`, id, updated_at: 'old' }) as LocalHouse,
+    );
+    const housesRepo = createFakeHousesRepository(localHouses);
+    let activeFetches = 0;
+    let maxActiveFetches = 0;
+
+    const fetchJson = (async <T,>(path: string): Promise<T> => {
+      if (path.startsWith('/houses?')) {
+        return {
+          data: houseIds.map((id) => ({ id, updated_at: 'new' })),
+          meta: { current_page: 1, last_page: 1 },
+        } as unknown as T;
+      }
+      activeFetches++;
+      maxActiveFetches = Math.max(maxActiveFetches, activeFetches);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      activeFetches--;
+      return { id: Number(path.replace('/houses/', '')) } as unknown as T;
+    }) as <T>(path: string) => Promise<T>;
+    const db = createFakeDb([]);
+
+    await pullHouses({ fetchJson, housesRepo, db });
+
+    expect(maxActiveFetches).toBeGreaterThan(1);
+    expect(housesRepo.upserted.map((h) => h.id).sort((a, b) => a - b)).toEqual(houseIds);
+  });
+
+  it('never calls housesRepo.upsertFromServer concurrently, even while fetches overlap', async () => {
+    const houseIds = [1, 2, 3, 4];
+    const localHouses: LocalHouse[] = houseIds.map(
+      (id) => ({ local_id: `h${id}`, id, updated_at: 'old' }) as LocalHouse,
+    );
+    const housesRepo = createFakeHousesRepository(localHouses);
+    let activeWrites = 0;
+    let sawOverlappingWrites = false;
+    housesRepo.upsertFromServer = async (house) => {
+      activeWrites++;
+      if (activeWrites > 1) sawOverlappingWrites = true;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      housesRepo.upserted.push(house);
+      activeWrites--;
+      return [];
+    };
+
+    const fetchJson = (async <T,>(path: string): Promise<T> => {
+      if (path.startsWith('/houses?')) {
+        return {
+          data: houseIds.map((id) => ({ id, updated_at: 'new' })),
+          meta: { current_page: 1, last_page: 1 },
+        } as unknown as T;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      return { id: Number(path.replace('/houses/', '')) } as unknown as T;
+    }) as <T>(path: string) => Promise<T>;
+    const db = createFakeDb([]);
+
+    await pullHouses({ fetchJson, housesRepo, db });
+
+    expect(sawOverlappingWrites).toBe(false);
+    expect(housesRepo.upserted).toHaveLength(4);
+  });
 });
 
 type LocalHouseSummary = House & { local_id: string };

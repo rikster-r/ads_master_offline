@@ -16,6 +16,13 @@ import {
   type SyncMetaRepository,
 } from '@/db/repositories/syncMetaRepository';
 import { apiGetJson } from './httpClient';
+import { mapWithConcurrency, createMutex } from './concurrency';
+
+// Network round-trips (not local DB writes) dominate download time, so detail
+// fetches run with this many in flight at once. DB writes stay serialized
+// via createMutex regardless — expo-sqlite's withTransactionAsync is not
+// safe to call concurrently on a single connection.
+const FETCH_CONCURRENCY = 8;
 
 export interface DownloadProgress {
   stage: 'lookups' | 'organizations' | 'houses';
@@ -81,27 +88,38 @@ export async function runInitialDownload(
 
   const organizationSummaries = await deps.fetchJson<Organization[]>('/organizations');
   onProgress({ stage: 'organizations', completed: 0, total: organizationSummaries.length });
-  for (let i = 0; i < organizationSummaries.length; i++) {
-    const summary = organizationSummaries[i];
-    const detail = await deps.fetchJson<OrganizationDetailed>(`/organizations/${summary.id}`);
-    await deps.organizationsRepository.upsertOrganizationFromServer(detail);
-    const employees = await deps.fetchJson<Employee[]>(
-      `/organizations/${summary.id}/employees`,
-    );
-    await deps.organizationsRepository.replaceEmployeesForOrganization(summary.id, employees);
-    onProgress({
-      stage: 'organizations',
-      completed: i + 1,
-      total: organizationSummaries.length,
+  {
+    const writeLock = createMutex();
+    let completed = 0;
+    await mapWithConcurrency(organizationSummaries, FETCH_CONCURRENCY, async (summary) => {
+      const [detail, employees] = await Promise.all([
+        deps.fetchJson<OrganizationDetailed>(`/organizations/${summary.id}`),
+        deps.fetchJson<Employee[]>(`/organizations/${summary.id}/employees`),
+      ]);
+      await writeLock(async () => {
+        await deps.organizationsRepository.upsertOrganizationFromServer(detail);
+        await deps.organizationsRepository.replaceEmployeesForOrganization(summary.id, employees);
+      });
+      completed++;
+      onProgress({
+        stage: 'organizations',
+        completed,
+        total: organizationSummaries.length,
+      });
     });
   }
 
   const houseSummaries = await fetchAllHouseSummaries(deps.fetchJson);
   onProgress({ stage: 'houses', completed: 0, total: houseSummaries.length });
-  for (let i = 0; i < houseSummaries.length; i++) {
-    const detail = await deps.fetchJson<HouseDetailed>(`/houses/${houseSummaries[i].id}`);
-    await deps.housesRepository.upsertFromServer(detail);
-    onProgress({ stage: 'houses', completed: i + 1, total: houseSummaries.length });
+  {
+    const writeLock = createMutex();
+    let completed = 0;
+    await mapWithConcurrency(houseSummaries, FETCH_CONCURRENCY, async (summary) => {
+      const detail = await deps.fetchJson<HouseDetailed>(`/houses/${summary.id}`);
+      await writeLock(() => deps.housesRepository.upsertFromServer(detail));
+      completed++;
+      onProgress({ stage: 'houses', completed, total: houseSummaries.length });
+    });
   }
 
   await deps.syncMetaRepository.set(INITIAL_DOWNLOAD_COMPLETED_KEY, new Date().toISOString());

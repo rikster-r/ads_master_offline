@@ -226,6 +226,109 @@ describe('runInitialDownload', () => {
 
     expect(housesRepo.upserted.map((h) => h.id)).toEqual([1, 2]);
   });
+
+  it('fetches house details concurrently instead of one at a time', async () => {
+    const houseIds = Array.from({ length: 6 }, (_, i) => i + 1);
+    let activeFetches = 0;
+    let maxActiveFetches = 0;
+
+    const housesRepo = createFakeHousesRepository();
+    const deps: InitialDownloadDeps = {
+      fetchJson: async <T,>(path: string): Promise<T> => {
+        if (path.startsWith('/houses/')) {
+          activeFetches++;
+          maxActiveFetches = Math.max(maxActiveFetches, activeFetches);
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          activeFetches--;
+          const id = Number(path.replace('/houses/', ''));
+          return { id } as unknown as T;
+        }
+        if (path === '/houses?per_page=100&page=1') {
+          return { data: houseIds.map((id) => ({ id })), meta: { current_page: 1, last_page: 1 } } as unknown as T;
+        }
+        return [] as unknown as T;
+      },
+      lookupRepositories: {
+        branches: createFakeLookupRepository(),
+        schedules: createFakeLookupRepository(),
+        addressTypes: createFakeLookupRepository(),
+        resourceOrganizations: createFakeLookupRepository(),
+      },
+      organizationsRepository: createFakeOrganizationsRepository(),
+      housesRepository: housesRepo,
+      syncMetaRepository: createFakeSyncMetaRepository(),
+    };
+
+    await runInitialDownload(deps, () => {});
+
+    // Proves the fetches actually overlap (a naive one-at-a-time loop would
+    // never see more than 1 active fetch) without pinning the exact pool size.
+    expect(maxActiveFetches).toBeGreaterThan(1);
+    expect(housesRepo.upserted.map((h) => h.id).sort((a, b) => a - b)).toEqual(houseIds);
+  });
+
+  it('never calls housesRepository.upsertFromServer concurrently, even while fetches overlap', async () => {
+    const houseIds = [1, 2, 3, 4];
+    let activeWrites = 0;
+    let sawOverlappingWrites = false;
+
+    const housesRepo: HousesRepository & { upserted: HouseDetailed[] } = {
+      upserted: [],
+      async getAllSummaries() {
+        return [];
+      },
+      async getDetailByServerId() {
+        return null;
+      },
+      async getDetailByLocalId() {
+        return null;
+      },
+      async getSummariesByOrganizationServerId() {
+        return [];
+      },
+      async getSummariesByOrganizationLocalId() {
+        return [];
+      },
+      async upsertFromServer(house: HouseDetailed) {
+        activeWrites++;
+        if (activeWrites > 1) sawOverlappingWrites = true;
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        this.upserted.push(house);
+        activeWrites--;
+        return [];
+      },
+      async removeByServerId() {},
+      async setFileLocalPath() {},
+    };
+
+    const deps: InitialDownloadDeps = {
+      fetchJson: async <T,>(path: string): Promise<T> => {
+        if (path.startsWith('/houses/')) {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          const id = Number(path.replace('/houses/', ''));
+          return { id } as unknown as T;
+        }
+        if (path === '/houses?per_page=100&page=1') {
+          return { data: houseIds.map((id) => ({ id })), meta: { current_page: 1, last_page: 1 } } as unknown as T;
+        }
+        return [] as unknown as T;
+      },
+      lookupRepositories: {
+        branches: createFakeLookupRepository(),
+        schedules: createFakeLookupRepository(),
+        addressTypes: createFakeLookupRepository(),
+        resourceOrganizations: createFakeLookupRepository(),
+      },
+      organizationsRepository: createFakeOrganizationsRepository(),
+      housesRepository: housesRepo,
+      syncMetaRepository: createFakeSyncMetaRepository(),
+    };
+
+    await runInitialDownload(deps, () => {});
+
+    expect(sawOverlappingWrites).toBe(false);
+    expect(housesRepo.upserted).toHaveLength(4);
+  });
 });
 
 describe('isInitialDownloadComplete', () => {

@@ -18,6 +18,11 @@ import {
 import { getDb } from '@/db/client';
 import { apiGetJson } from './httpClient';
 import { cleanupStaleFiles } from './fileCache';
+import { mapWithConcurrency, createMutex } from './concurrency';
+
+// See sync/initialDownload.ts's FETCH_CONCURRENCY comment — same reasoning:
+// network round-trips dominate here, DB writes stay serialized via createMutex.
+const FETCH_CONCURRENCY = 8;
 
 interface PaginatedHouses {
   data: House[];
@@ -69,15 +74,19 @@ export async function pullHouses(deps: {
     localHouses.filter((h) => h.id != null).map((h) => [h.id, h]),
   );
 
+  const changed = summaries.filter((summary) => {
+    const local = localByServerId.get(summary.id);
+    return !local || local.updated_at !== summary.updated_at;
+  });
+
   const stalePaths: string[] = [];
   try {
-    for (const summary of summaries) {
-      const local = localByServerId.get(summary.id);
-      if (!local || local.updated_at !== summary.updated_at) {
-        const detail = await deps.fetchJson<HouseDetailed>(`/houses/${summary.id}`);
-        stalePaths.push(...(await deps.housesRepo.upsertFromServer(detail)));
-      }
-    }
+    const writeLock = createMutex();
+    await mapWithConcurrency(changed, FETCH_CONCURRENCY, async (summary) => {
+      const detail = await deps.fetchJson<HouseDetailed>(`/houses/${summary.id}`);
+      const stale = await writeLock(() => deps.housesRepo.upsertFromServer(detail));
+      stalePaths.push(...stale);
+    });
   } finally {
     // Flush whatever was accumulated even if a later iteration throws —
     // each upsertFromServer call already committed its own house update, so
