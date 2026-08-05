@@ -8,6 +8,7 @@ import { createPullSyncDeps } from '@/sync/pullSync';
 import { runSyncCycle } from '@/sync/syncCycle';
 import { isInitialDownloadComplete } from '@/sync/initialDownload';
 import { createSyncMetaRepository } from '@/db/repositories/syncMetaRepository';
+import { setOnline } from '@/sync/syncStatus';
 
 // Both preconditions below must hold before either trigger runs a cycle:
 // pullSync (unlike pushQueue) has no auth-token guard of its own, and
@@ -15,7 +16,7 @@ import { createSyncMetaRepository } from '@/db/repositories/syncMetaRepository';
 // token must short-circuit here. Likewise, runInitialDownload populates the
 // very tables pullSync diffs against, so running a cycle before that first
 // download has completed would race it and do redundant/conflicting work.
-async function maybeRunSyncCycle(): Promise<void> {
+export async function maybeRunSyncCycle(): Promise<void> {
   const token = await SecureStore.getItemAsync('authToken');
   if (!token) return;
 
@@ -43,6 +44,7 @@ export function useNetworkSync(): void {
     (async () => {
       const state = await NetInfo.fetch();
       wasConnectedRef.current = !!state.isConnected;
+      setOnline(!!state.isConnected);
       if (!state.isConnected) return;
 
       await maybeRunSyncCycle().catch((error) =>
@@ -54,6 +56,7 @@ export function useNetworkSync(): void {
       const isConnected = !!state.isConnected;
       const wasConnected = wasConnectedRef.current;
       wasConnectedRef.current = isConnected;
+      setOnline(isConnected);
       if (wasConnected === false && isConnected === true) {
         maybeRunSyncCycle().catch((error) =>
           console.error('maybeRunSyncCycle (reconnect trigger) failed:', error),

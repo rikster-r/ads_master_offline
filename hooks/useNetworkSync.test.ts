@@ -9,6 +9,7 @@ import { createPullSyncDeps } from '@/sync/pullSync';
 import { runSyncCycle } from '@/sync/syncCycle';
 import { isInitialDownloadComplete } from '@/sync/initialDownload';
 import { createSyncMetaRepository } from '@/db/repositories/syncMetaRepository';
+import { setOnline } from '@/sync/syncStatus';
 import { useNetworkSync } from './useNetworkSync';
 
 jest.mock('@react-native-community/netinfo', () => ({
@@ -47,6 +48,10 @@ jest.mock('@/db/repositories/syncMetaRepository', () => ({
   createSyncMetaRepository: jest.fn(),
 }));
 
+jest.mock('@/sync/syncStatus', () => ({
+  setOnline: jest.fn(),
+}));
+
 const mockedFetch = NetInfo.fetch as jest.Mock;
 const mockedAddEventListener = NetInfo.addEventListener as jest.Mock;
 const mockedGetItemAsync = SecureStore.getItemAsync as jest.Mock;
@@ -56,6 +61,7 @@ const mockedCreatePullSyncDeps = createPullSyncDeps as jest.Mock;
 const mockedRunSyncCycle = runSyncCycle as jest.Mock;
 const mockedIsInitialDownloadComplete = isInitialDownloadComplete as jest.Mock;
 const mockedCreateSyncMetaRepository = createSyncMetaRepository as jest.Mock;
+const mockedSetOnline = setOnline as jest.Mock;
 
 // Lets the (un-awaited, fire-and-forget) async IIFE inside the hook's
 // useEffect drain its awaited promise chain (NetInfo.fetch -> SecureStore ->
@@ -290,5 +296,35 @@ describe('useNetworkSync', () => {
     registeredListener('boom');
 
     expect(alertSpy).toHaveBeenCalledWith('Ошибка синхронизации', 'boom');
+  });
+
+  it('calls setOnline with the initial connectivity state on mount', async () => {
+    mockedFetch.mockResolvedValue({ isConnected: true });
+
+    await act(async () => {
+      create(React.createElement(TestComponent));
+      await flush();
+    });
+
+    expect(mockedSetOnline).toHaveBeenCalledWith(true);
+  });
+
+  it('calls setOnline on every NetInfo transition, not just online -> online transitions that trigger a sync', async () => {
+    mockedFetch.mockResolvedValue({ isConnected: true });
+
+    await act(async () => {
+      create(React.createElement(TestComponent));
+      await flush();
+    });
+    mockedSetOnline.mockClear();
+
+    act(() => {
+      listener?.({ isConnected: false });
+    });
+    await act(async () => {
+      await flush();
+    });
+
+    expect(mockedSetOnline).toHaveBeenCalledWith(false);
   });
 });
