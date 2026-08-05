@@ -4,8 +4,11 @@ import {
   refreshOrganizationFromServer,
   refreshAllOrganizationsFromServer,
 } from './refreshEntity';
+import { cleanupStaleFiles } from './fileCache';
 import type { HousesRepository } from '@/db/repositories/housesRepository';
 import type { OrganizationsRepository } from '@/db/repositories/organizationsRepository';
+
+jest.mock('./fileCache', () => ({ cleanupStaleFiles: jest.fn() }));
 
 function createFakeHousesRepository(): HousesRepository & { upserted: HouseDetailed[] } {
   return {
@@ -90,6 +93,16 @@ describe('refreshHouseFromServer', () => {
     await refreshHouseFromServer({ fetchJson, housesRepo }, 100);
 
     expect(housesRepo.upserted.map((h) => h.id)).toEqual([100]);
+  });
+
+  it('cleans up stale files returned by upsertFromServer', async () => {
+    const housesRepo = createFakeHousesRepository();
+    housesRepo.upsertFromServer = async () => ['file:///cache/stale.jpg'];
+    const fetchJson = jest.fn().mockResolvedValue({ id: 1 });
+
+    await refreshHouseFromServer({ fetchJson, housesRepo }, 1);
+
+    expect(cleanupStaleFiles).toHaveBeenCalledWith(['file:///cache/stale.jpg']);
   });
 });
 

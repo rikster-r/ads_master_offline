@@ -5,6 +5,7 @@ import {
   type OrganizationsRepository,
 } from '@/db/repositories/organizationsRepository';
 import { apiGetJson } from './httpClient';
+import { cleanupStaleFiles } from './fileCache';
 
 interface FetchDeps {
   fetchJson: <T>(path: string) => Promise<T>;
@@ -25,7 +26,8 @@ interface PaginatedHouses {
 
 export async function refreshHouseFromServer(deps: HousesDeps, serverId: number): Promise<void> {
   const detail = await deps.fetchJson<HouseDetailed>(`/houses/${serverId}`);
-  await deps.housesRepo.upsertFromServer(detail);
+  const stalePaths = await deps.housesRepo.upsertFromServer(detail);
+  await cleanupStaleFiles(stalePaths);
 }
 
 export async function refreshAllHousesFromServer(deps: HousesDeps): Promise<void> {
