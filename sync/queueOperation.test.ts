@@ -163,6 +163,27 @@ describe('queueOperation', () => {
     expect(spy).toHaveBeenCalledTimes(1);
   });
 
+  it('refreshes the pending count after queueing an operation', async () => {
+    const db = createFakeSqlExecutor();
+    jest.doMock('@/db/client', () => ({
+      getDb: jest.fn().mockResolvedValue(db),
+    }));
+    const netinfo = require('@react-native-community/netinfo');
+    netinfo.fetch.mockResolvedValue({ isConnected: false });
+
+    const syncStatus = require('./syncStatus');
+    const refreshCountsSpy = jest.spyOn(syncStatus, 'refreshCounts').mockResolvedValue(undefined);
+
+    const { queueOperation } = require('./queueOperation');
+
+    await queueOperation({
+      ...baseParams,
+      applyLocally: jest.fn(async () => {}),
+    });
+
+    expect(refreshCountsSpy).toHaveBeenCalledWith(db);
+  });
+
   it('resolves even if the fire-and-forget pushQueue rejects', async () => {
     const db = createFakeSqlExecutor();
     jest.doMock('@/db/client', () => ({

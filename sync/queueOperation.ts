@@ -2,6 +2,7 @@ import NetInfo from '@react-native-community/netinfo';
 import { getDb } from '@/db/client';
 import type { SqlExecutor, EntityRef } from '@/db/repositories/types';
 import { pushQueue } from './pushQueue';
+import { refreshCounts } from './syncStatus';
 
 export interface QueueOperationParams {
   primaryEntity: EntityRef;
@@ -47,6 +48,8 @@ export async function queueOperation(params: QueueOperationParams): Promise<void
       ],
     );
   });
+
+  await refreshCounts(db);
 
   const netState = await NetInfo.fetch();
   if (netState.isConnected) {
