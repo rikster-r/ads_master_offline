@@ -5,6 +5,7 @@ import { GeistText } from '../GeistText';
 import { useRouter } from 'expo-router';
 import { removeHouseCascade } from '@/db/repositories/housesRepository';
 import { useQueuedDelete } from '@/hooks/useQueuedDelete';
+import { cleanupStaleFiles } from '@/sync/fileCache';
 
 type HouseCardProps = {
   item: House & { local_id: string };
@@ -22,6 +23,7 @@ const HouseCard: React.FC<HouseCardProps> = ({ item, mutateHouses }) => {
   });
 
   const handleDeletePress = () => {
+    let stalePaths: string[] = [];
     confirmDelete(() => {
       if (!item.local_id) throw new Error('Дом не загружен');
 
@@ -29,11 +31,12 @@ const HouseCard: React.FC<HouseCardProps> = ({ item, mutateHouses }) => {
         localId: item.local_id,
         endpointTemplate: `/houses/${item.local_id}`,
         applyLocally: async (db) => {
-          await removeHouseCascade(db, item.local_id);
+          stalePaths = await removeHouseCascade(db, item.local_id);
         },
         baseUpdatedAt: item.id ? item.updated_at : undefined,
       };
     }, async () => {
+      await cleanupStaleFiles(stalePaths);
       await mutateHouses();
       router.back();
     });
