@@ -18,6 +18,7 @@ import {
   View,
 } from 'react-native';
 import { createLiveRefreshDeps, refreshHouseFromServer } from '@/sync/refreshEntity';
+import { trySyncLock, releaseSyncLock } from '@/sync/pushQueue';
 
 const EditHouseFiles = () => {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -208,12 +209,19 @@ const EditHouseFiles = () => {
       Alert.alert('Успешно', 'Файлы загружены');
       bottomSheetRef.current?.dismiss();
       setNewFiles([]);
-      try {
-        const refreshDeps = await createLiveRefreshDeps(token as string);
-        await refreshHouseFromServer(refreshDeps, house.id as number);
-      } catch (refreshError) {
-        console.error('Failed to refresh local cache:', refreshError);
+      if (trySyncLock()) {
+        try {
+          const refreshDeps = await createLiveRefreshDeps(token as string);
+          await refreshHouseFromServer(refreshDeps, house.id as number);
+        } catch (refreshError) {
+          console.error('Failed to refresh local cache:', refreshError);
+        } finally {
+          releaseSyncLock();
+        }
       }
+      // Лок занят — прямой рефреш пропущен, следующий Pull-цикл подтянет
+      // изменение сам (тот же класс компромисса, что и Известные ограничения
+      // Plan 3, п.5/6 — окно редкое и временное).
       mutate();
     } catch (error) {
       console.error('Error uploading files:', error);
@@ -251,11 +259,15 @@ const EditHouseFiles = () => {
               throw new Error('Ошибка при удалении файла');
             }
 
-            try {
-              const refreshDeps = await createLiveRefreshDeps(token as string);
-              await refreshHouseFromServer(refreshDeps, house.id as number);
-            } catch (refreshError) {
-              console.error('Failed to refresh local cache:', refreshError);
+            if (trySyncLock()) {
+              try {
+                const refreshDeps = await createLiveRefreshDeps(token as string);
+                await refreshHouseFromServer(refreshDeps, house.id as number);
+              } catch (refreshError) {
+                console.error('Failed to refresh local cache:', refreshError);
+              } finally {
+                releaseSyncLock();
+              }
             }
             mutate();
           } catch (error) {
