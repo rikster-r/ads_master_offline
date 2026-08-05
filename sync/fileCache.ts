@@ -25,6 +25,13 @@ export async function ensureFileCached(
     await deps.setFileLocalPath(fileServerId, localPath);
     return localPath;
   } catch (error) {
+    // Intentionally accepted edge case: if downloadFile succeeds but
+    // setFileLocalPath then fails, the just-downloaded file is orphaned on
+    // disk (never cleaned up here). This is rare — it requires the DB write
+    // to fail immediately after a successful download — and this function's
+    // whole design principle is "never block the UI on cache failure, always
+    // fall back to the remote URL." Any orphaned file from this narrow
+    // window is left for a future cleanup pass rather than handled inline.
     console.error('ensureFileCached: falling back to remote URL for file', fileServerId, error);
     return remoteUrl;
   }

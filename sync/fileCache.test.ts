@@ -1,6 +1,6 @@
-import { ensureFileCached } from './fileCache';
+import { ensureFileCached, FileCacheDeps } from './fileCache';
 
-function createDeps(overrides: Partial<Parameters<typeof ensureFileCached>[3]> = {}) {
+function createDeps(overrides: Partial<FileCacheDeps> = {}) {
   return {
     fileExists: jest.fn().mockReturnValue(false),
     downloadFile: jest.fn().mockResolvedValue('file:///cache/house-files/900/photo.jpg'),
