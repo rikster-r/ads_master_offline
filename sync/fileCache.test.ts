@@ -1,4 +1,4 @@
-import { ensureFileCached, FileCacheDeps } from './fileCache';
+import { cleanupStaleFiles, ensureFileCached, FileCacheDeps } from './fileCache';
 
 function createDeps(overrides: Partial<FileCacheDeps> = {}) {
   return {
@@ -57,5 +57,37 @@ describe('ensureFileCached', () => {
     const result = await ensureFileCached(900, 'https://ads.example.com/files/900', null, deps);
 
     expect(result).toBe('https://ads.example.com/files/900');
+  });
+});
+
+describe('cleanupStaleFiles', () => {
+  it('deletes every path in the list', async () => {
+    const deleteFile = jest.fn();
+
+    await cleanupStaleFiles(['file:///a.jpg', 'file:///b.jpg'], deleteFile);
+
+    expect(deleteFile).toHaveBeenCalledWith('file:///a.jpg');
+    expect(deleteFile).toHaveBeenCalledWith('file:///b.jpg');
+  });
+
+  it('does not throw, and still processes the remaining paths, when one deletion fails', async () => {
+    const deleteFile = jest
+      .fn()
+      .mockImplementationOnce(() => {
+        throw new Error('permission denied');
+      })
+      .mockImplementationOnce(() => {});
+
+    await expect(cleanupStaleFiles(['file:///a.jpg', 'file:///b.jpg'], deleteFile)).resolves.toBeUndefined();
+
+    expect(deleteFile).toHaveBeenCalledTimes(2);
+  });
+
+  it('does nothing for an empty list', async () => {
+    const deleteFile = jest.fn();
+
+    await cleanupStaleFiles([], deleteFile);
+
+    expect(deleteFile).not.toHaveBeenCalled();
   });
 });

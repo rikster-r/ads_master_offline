@@ -37,8 +37,25 @@ export async function ensureFileCached(
   }
 }
 
+export async function cleanupStaleFiles(
+  paths: string[],
+  deleteFile: (localPath: string) => void = realDeleteFile,
+): Promise<void> {
+  for (const path of paths) {
+    try {
+      deleteFile(path);
+    } catch (error) {
+      console.error('cleanupStaleFiles: failed to delete', path, error);
+    }
+  }
+}
+
 function realFileExists(localPath: string): boolean {
   return new File(localPath).exists;
+}
+
+function realDeleteFile(localPath: string): void {
+  new File(localPath).delete();
 }
 
 async function realDownloadFile(fileServerId: number, remoteUrl: string): Promise<string> {
