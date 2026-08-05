@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { Alert } from 'react-native';
+import { Alert, AppState, type AppStateStatus } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
 import * as SecureStore from 'expo-secure-store';
 import { getDb } from '@/db/client';
@@ -16,6 +16,8 @@ import { setOnline } from '@/sync/syncStatus';
 // token must short-circuit here. Likewise, runInitialDownload populates the
 // very tables pullSync diffs against, so running a cycle before that first
 // download has completed would race it and do redundant/conflicting work.
+const SYNC_INTERVAL_MS = 5 * 60 * 1000;
+
 export async function maybeRunSyncCycle(): Promise<void> {
   const token = await SecureStore.getItemAsync('authToken');
   if (!token) return;
@@ -71,6 +73,43 @@ export function useNetworkSync(): void {
     return () => {
       unsubscribe();
       setPushQueueFailureListener(null);
+    };
+  }, []);
+
+  useEffect(() => {
+    const intervalRef = { current: null as ReturnType<typeof setInterval> | null };
+
+    const startInterval = () => {
+      if (intervalRef.current) return;
+      intervalRef.current = setInterval(() => {
+        maybeRunSyncCycle().catch((error) =>
+          console.error('maybeRunSyncCycle (timer) failed:', error),
+        );
+      }, SYNC_INTERVAL_MS);
+    };
+    const stopInterval = () => {
+      if (intervalRef.current) {
+        clearInterval(intervalRef.current);
+        intervalRef.current = null;
+      }
+    };
+
+    if (AppState.currentState === 'active') startInterval();
+
+    const appStateSubscription = AppState.addEventListener('change', (next: AppStateStatus) => {
+      if (next === 'active') {
+        startInterval();
+        maybeRunSyncCycle().catch((error) =>
+          console.error('maybeRunSyncCycle (foreground) failed:', error),
+        );
+      } else {
+        stopInterval();
+      }
+    });
+
+    return () => {
+      stopInterval();
+      appStateSubscription.remove();
     };
   }, []);
 }
