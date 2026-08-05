@@ -1,3 +1,8 @@
+import type { SqlExecutor } from '@/db/repositories/types';
+import { createSyncMetaRepository } from '@/db/repositories/syncMetaRepository';
+
+const LAST_PULL_COMPLETED_KEY = 'last_pull_completed_at';
+
 export interface SyncStatus {
   state: 'idle' | 'syncing';
   isOnline: boolean;
@@ -43,6 +48,33 @@ export function setSyncing(syncing: boolean): void {
 export function setOnline(isOnline: boolean): void {
   status = { ...status, isOnline };
   notify();
+}
+
+export async function refreshCounts(db: SqlExecutor): Promise<void> {
+  const rows = await db.getAllAsync<{ status: string; count: number }>(
+    `SELECT status, COUNT(*) as count FROM pending_operations WHERE status IN ('pending', 'failed') GROUP BY status;`,
+    [],
+  );
+  const pendingCount = rows.find((r) => r.status === 'pending')?.count ?? 0;
+  const failedCount = rows.find((r) => r.status === 'failed')?.count ?? 0;
+  status = { ...status, pendingCount, failedCount };
+  notify();
+}
+
+export async function refreshLastSyncedAt(db: SqlExecutor): Promise<void> {
+  const lastSyncedAt = await createSyncMetaRepository(db).get(LAST_PULL_COMPLETED_KEY);
+  status = { ...status, lastSyncedAt };
+  notify();
+}
+
+export async function getFailedOperations(
+  db: SqlExecutor,
+): Promise<{ type: string; lastError: string | null }[]> {
+  const rows = await db.getAllAsync<{ primary_entity_type: string; last_error: string | null }>(
+    `SELECT primary_entity_type, last_error FROM pending_operations WHERE status = 'failed';`,
+    [],
+  );
+  return rows.map((r) => ({ type: r.primary_entity_type, lastError: r.last_error }));
 }
 
 // Module-level state has no natural full-reset point in normal app flow (unlike
