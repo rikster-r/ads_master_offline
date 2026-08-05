@@ -20,6 +20,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import ImageViewing from 'react-native-image-viewing';
 import { ensureFileCached, createLiveFileCacheDeps } from '@/sync/fileCache';
+import { resolveOpenableUri } from '@/lib/openFile';
 
 const VideoModal = ({
   file,
@@ -135,7 +136,7 @@ const ViewHouseFiles = () => {
     }
 
     try {
-      await Linking.openURL(uri);
+      await Linking.openURL(await resolveOpenableUri(uri));
     } catch (e) {
       console.error('Failed to open file', e);
     }

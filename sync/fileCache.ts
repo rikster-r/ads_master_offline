@@ -59,10 +59,25 @@ function realDeleteFile(localPath: string): void {
 }
 
 async function realDownloadFile(fileServerId: number, remoteUrl: string): Promise<string> {
+  // idempotent: true on both create() calls below — without it,
+  // Directory.create() throws if the target already exists (silently
+  // accepted only when idempotent is set; see expo-file-system's
+  // DirectoryCreateOptions), and the `if (!x.exists)` guard is only as
+  // reliable as that .exists check. A stale/false-negative .exists read for
+  // any reason (this app already runs several ensureFileCached calls
+  // concurrently per house — see ViewFiles.tsx's openImageGallery — plus
+  // whatever native-level state the read may not fully capture) turns into
+  // create() throwing here, which is indistinguishable on the caller's end
+  // from downloadFileAsync itself rejecting: ensureFileCached's catch block
+  // wraps this whole function and reports it as "falling back to remote
+  // URL... downloadFileAsync has been rejected" regardless of which call
+  // inside actually failed. downloadFileAsync already had idempotent: true;
+  // this brings the two Directory.create() calls above it up to the same
+  // standard.
   const root = new Directory(Paths.document, CACHE_ROOT);
-  if (!root.exists) root.create();
+  if (!root.exists) root.create({ idempotent: true });
   const dir = new Directory(root, String(fileServerId));
-  if (!dir.exists) dir.create();
+  if (!dir.exists) dir.create({ idempotent: true });
 
   const downloaded = await File.downloadFileAsync(remoteUrl, dir, { idempotent: true });
   return downloaded.uri;
