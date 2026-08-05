@@ -14,6 +14,7 @@ interface HouseFile {
   mime_type: string;
   size: number;
   file: string; // full URL
+  local_path: string | null;
 }
 
 interface House {

@@ -152,6 +152,7 @@ export function mapHouseDetailRow(
       mime_type: f.mime_type,
       size: f.size,
       file: f.url,
+      local_path: f.local_path,
     })),
   };
 }
