@@ -196,13 +196,21 @@ describe('pullHouses', () => {
   it('accumulates stale paths from every changed house and cleans them up once at the end', async () => {
     const localHouses: LocalHouse[] = [
       { local_id: 'h1', id: 1, updated_at: 'old' } as LocalHouse,
+      { local_id: 'h2', id: 2, updated_at: 'old' } as LocalHouse,
     ];
     const housesRepo = createFakeHousesRepository(localHouses);
-    housesRepo.upsertFromServer = async () => ['file:///cache/stale-1.jpg'];
+    let upsertCallCount = 0;
+    housesRepo.upsertFromServer = async () => {
+      upsertCallCount++;
+      return [`file:///cache/stale-${upsertCallCount}.jpg`];
+    };
     const fetchJson = jest.fn((path: string) => {
       if (path.startsWith('/houses?')) {
         return Promise.resolve({
-          data: [{ id: 1, updated_at: 'new' }],
+          data: [
+            { id: 1, updated_at: 'new' },
+            { id: 2, updated_at: 'new' },
+          ],
           meta: { current_page: 1, last_page: 1 },
         });
       }
@@ -211,6 +219,40 @@ describe('pullHouses', () => {
     const db = createFakeDb([]);
 
     await pullHouses({ fetchJson, housesRepo, db });
+
+    expect(cleanupStaleFiles).toHaveBeenCalledWith([
+      'file:///cache/stale-1.jpg',
+      'file:///cache/stale-2.jpg',
+    ]);
+  });
+
+  it('flushes accumulated stale paths via cleanupStaleFiles even when a later house upsert throws', async () => {
+    const localHouses: LocalHouse[] = [
+      { local_id: 'h1', id: 1, updated_at: 'old' } as LocalHouse,
+      { local_id: 'h2', id: 2, updated_at: 'old' } as LocalHouse,
+    ];
+    const housesRepo = createFakeHousesRepository(localHouses);
+    let upsertCallCount = 0;
+    housesRepo.upsertFromServer = async () => {
+      upsertCallCount++;
+      if (upsertCallCount === 1) return ['file:///cache/stale-1.jpg'];
+      throw new Error('boom');
+    };
+    const fetchJson = jest.fn((path: string) => {
+      if (path.startsWith('/houses?')) {
+        return Promise.resolve({
+          data: [
+            { id: 1, updated_at: 'new' },
+            { id: 2, updated_at: 'new' },
+          ],
+          meta: { current_page: 1, last_page: 1 },
+        });
+      }
+      return Promise.resolve({ id: 1 });
+    }) as unknown as <T>(path: string) => Promise<T>;
+    const db = createFakeDb([]);
+
+    await expect(pullHouses({ fetchJson, housesRepo, db })).rejects.toThrow('boom');
 
     expect(cleanupStaleFiles).toHaveBeenCalledWith(['file:///cache/stale-1.jpg']);
   });

@@ -70,14 +70,21 @@ export async function pullHouses(deps: {
   );
 
   const stalePaths: string[] = [];
-  for (const summary of summaries) {
-    const local = localByServerId.get(summary.id);
-    if (!local || local.updated_at !== summary.updated_at) {
-      const detail = await deps.fetchJson<HouseDetailed>(`/houses/${summary.id}`);
-      stalePaths.push(...(await deps.housesRepo.upsertFromServer(detail)));
+  try {
+    for (const summary of summaries) {
+      const local = localByServerId.get(summary.id);
+      if (!local || local.updated_at !== summary.updated_at) {
+        const detail = await deps.fetchJson<HouseDetailed>(`/houses/${summary.id}`);
+        stalePaths.push(...(await deps.housesRepo.upsertFromServer(detail)));
+      }
     }
+  } finally {
+    // Flush whatever was accumulated even if a later iteration throws —
+    // each upsertFromServer call already committed its own house update, so
+    // an uncleaned stale path here would be permanently orphaned (no future
+    // Pull will revisit an already-synced house to retry the cleanup).
+    await cleanupStaleFiles(stalePaths);
   }
-  await cleanupStaleFiles(stalePaths);
 
   const serverIds = new Set(summaries.map((s) => s.id));
   for (const local of localHouses) {
