@@ -1,5 +1,6 @@
 import { pullSync, type PullSyncDeps } from './pullSync';
 import { trySyncLock, releaseSyncLock, runPushQueuePass } from './pushQueue';
+import { setSyncing, refreshCounts, refreshLastSyncedAt } from './syncStatus';
 
 // Shares pushQueue.ts's single-flight lock (see the comment there) rather
 // than keeping its own — a direct, fire-and-forget pushQueue() call (e.g.
@@ -10,10 +11,14 @@ import { trySyncLock, releaseSyncLock, runPushQueuePass } from './pushQueue';
 // wrapper, which would just see the lock already held and no-op.
 export async function runSyncCycle(deps: PullSyncDeps): Promise<void> {
   if (!trySyncLock()) return;
+  setSyncing(true);
   try {
     await pullSync(deps);
     await runPushQueuePass();
+    await refreshCounts(deps.db);
+    await refreshLastSyncedAt(deps.db);
   } finally {
+    setSyncing(false);
     releaseSyncLock();
   }
 }

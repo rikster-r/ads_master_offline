@@ -29,6 +29,20 @@ jest.mock('./pushQueue', () => {
   };
 });
 
+// runSyncCycle reports sync status transitions via these three functions.
+// Mocked here at the top level (outside both describe blocks below) so
+// neither block's jest.unmock calls affect it — the second, unmocked-
+// pushQueue integration block never calls jest.unmock('./syncStatus'), so it
+// stays mocked there too. Without this, every existing test in both blocks
+// would break once runSyncCycle starts calling the real
+// refreshCounts(deps.db)/refreshLastSyncedAt(deps.db) against deps.db values
+// like {} or 'mock-db' that aren't real SqlExecutors.
+jest.mock('./syncStatus', () => ({
+  setSyncing: jest.fn(),
+  refreshCounts: jest.fn(),
+  refreshLastSyncedAt: jest.fn(),
+}));
+
 describe('syncCycle', () => {
   beforeEach(() => {
     jest.resetModules();
@@ -140,6 +154,40 @@ describe('syncCycle', () => {
     // If guard wasn't released via finally, second call would be blocked (pullSync called once).
     // With proper finally handling, it should be called twice.
     expect(pullSync).toHaveBeenCalledTimes(2);
+  });
+
+  it('sets syncing true at the start and false in a finally, even when pullSync throws', async () => {
+    const { pullSync } = require('./pullSync');
+    const { setSyncing } = require('./syncStatus');
+
+    pullSync.mockImplementation(async () => {
+      throw new Error('boom');
+    });
+
+    const { runSyncCycle } = require('./syncCycle');
+    const mockDeps = {} as PullSyncDeps;
+
+    await expect(runSyncCycle(mockDeps)).rejects.toThrow('boom');
+
+    expect(setSyncing).toHaveBeenNthCalledWith(1, true);
+    expect(setSyncing).toHaveBeenLastCalledWith(false);
+  });
+
+  it('refreshes counts and last-synced-at after a successful cycle, using deps.db', async () => {
+    const { pullSync } = require('./pullSync');
+    const { runPushQueuePass } = require('./pushQueue');
+    const { refreshCounts, refreshLastSyncedAt } = require('./syncStatus');
+
+    pullSync.mockImplementation(async () => {});
+    runPushQueuePass.mockImplementation(async () => {});
+
+    const { runSyncCycle } = require('./syncCycle');
+    const mockDeps = { db: 'mock-db' } as unknown as PullSyncDeps;
+
+    await runSyncCycle(mockDeps);
+
+    expect(refreshCounts).toHaveBeenCalledWith('mock-db');
+    expect(refreshLastSyncedAt).toHaveBeenCalledWith('mock-db');
   });
 });
 
