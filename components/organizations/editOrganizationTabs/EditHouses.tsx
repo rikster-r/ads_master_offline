@@ -14,6 +14,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { removeHouseCascade } from '@/db/repositories/housesRepository';
 import { useQueuedDelete } from '@/hooks/useQueuedDelete';
+import { cleanupStaleFiles } from '@/sync/fileCache';
 
 export const EditOrgHouses = () => {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -46,6 +47,7 @@ export const EditOrgHouses = () => {
   }, [searchQuery, houses]);
 
   const handleDelete = (house: House & { local_id: string }) => {
+    let stalePaths: string[] = [];
     confirmDelete(() => {
       if (!house.local_id) throw new Error('Дом не загружен');
 
@@ -53,11 +55,14 @@ export const EditOrgHouses = () => {
         localId: house.local_id,
         endpointTemplate: `/houses/${house.local_id}`,
         applyLocally: async (db) => {
-          await removeHouseCascade(db, house.local_id);
+          stalePaths = await removeHouseCascade(db, house.local_id);
         },
         baseUpdatedAt: house.id ? house.updated_at : undefined,
       };
-    }, () => mutateHouses());
+    }, async () => {
+      await cleanupStaleFiles(stalePaths);
+      mutateHouses();
+    });
   };
 
   if (isLoading) {
