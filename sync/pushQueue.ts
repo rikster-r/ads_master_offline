@@ -2,6 +2,7 @@ import { getDb } from '@/db/client';
 import type { SqlExecutor, EntityType, EntityRef } from '@/db/repositories/types';
 import { apiPostJson, apiPutJson, apiDeleteJson, type ApiSendResult } from './httpClient';
 import * as SecureStore from 'expo-secure-store';
+import { refreshCounts } from './syncStatus';
 
 interface PendingOperationRow {
   id: number;
@@ -318,6 +319,7 @@ export async function runPushQueuePass(): Promise<void> {
       if (newServerId != null) {
         resolvedThisPass.set(`${op.primary_entity_type}:${op.primary_entity_local_id}`, newServerId);
       }
+      await refreshCounts(db);
       continue;
     }
 
@@ -327,6 +329,7 @@ export async function runPushQueuePass(): Promise<void> {
         [result.error, op.id],
       );
       failureListener?.(`Не удалось сохранить изменения. Попробуйте ещё раз позже.`);
+      await refreshCounts(db);
       continue;
     }
 

@@ -982,6 +982,65 @@ describe('pushQueue', () => {
       { type: 'organization', localId: 'org-uuid' },
     ]);
   });
+
+  it('refreshes counts after an operation succeeds', async () => {
+    const state = createFakeState();
+    state.houses.set('h-1', { local_id: 'h-1', server_id: 10, dirty: 1 });
+    state.pendingOperations.push(
+      makeOp({
+        id: 1,
+        endpoint_template: '/houses/h-1/info',
+        primary_entity_type: 'house',
+        primary_entity_local_id: 'h-1',
+        affected_entities: JSON.stringify([{ type: 'house', localId: 'h-1' }]),
+      }),
+    );
+    const db = createFakeDb(state);
+    setupModules(db, 'token');
+
+    const syncStatus = require('./syncStatus');
+    const refreshCountsSpy = jest.spyOn(syncStatus, 'refreshCounts').mockResolvedValue(undefined);
+
+    const httpClient = require('./httpClient');
+    httpClient.apiPutJson.mockResolvedValue({ ok: true, data: {} });
+
+    const { runPushQueuePass } = require('./pushQueue');
+    await runPushQueuePass();
+
+    expect(refreshCountsSpy).toHaveBeenCalled();
+  });
+
+  it('refreshes counts after an operation is marked failed (422)', async () => {
+    const state = createFakeState();
+    state.houses.set('h-1', { local_id: 'h-1', server_id: 10, dirty: 0 });
+    state.pendingOperations.push(
+      makeOp({
+        id: 1,
+        endpoint_template: '/entities/1',
+        primary_entity_type: 'house',
+        primary_entity_local_id: 'h-1',
+        affected_entities: JSON.stringify([{ type: 'house', localId: 'h-1' }]),
+      }),
+    );
+    const db = createFakeDb(state);
+    setupModules(db, 'token');
+
+    const syncStatus = require('./syncStatus');
+    const refreshCountsSpy = jest.spyOn(syncStatus, 'refreshCounts').mockResolvedValue(undefined);
+
+    const httpClient = require('./httpClient');
+    httpClient.apiPutJson.mockResolvedValue({
+      ok: false,
+      kind: '422',
+      status: 422,
+      error: 'validation failed',
+    });
+
+    const { runPushQueuePass } = require('./pushQueue');
+    await runPushQueuePass();
+
+    expect(refreshCountsSpy).toHaveBeenCalled();
+  });
 });
 
 describe('trySyncLock / releaseSyncLock (shared single-flight mutex)', () => {
