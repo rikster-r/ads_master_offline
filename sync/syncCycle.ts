@@ -18,7 +18,7 @@ export async function runSyncCycle(deps: PullSyncDeps): Promise<void> {
     await refreshCounts(deps.db);
     await refreshLastSyncedAt(deps.db);
   } finally {
-    setSyncing(false);
     releaseSyncLock();
+    setSyncing(false);
   }
 }
