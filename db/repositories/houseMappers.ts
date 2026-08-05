@@ -171,7 +171,13 @@ export function houseDetailToRow(
     city: house.city,
     street: house.street,
     number: house.number,
-    full_address: house.full_address,
+    // The API types claim full_address is always a string (global.d.ts), but
+    // it's geocoding-derived server-side and real house records can have it
+    // come back null (e.g. geocoding failure) — seen in practice as a
+    // "NOT NULL constraint failed: houses.full_address" crash on upsert.
+    // Coerced to '' here, the same fallback app/houses/create.tsx already
+    // uses for its own locally-approximated full_address.
+    full_address: house.full_address ?? '',
     region: house.region,
     area: house.area,
     complex: house.complex,

@@ -370,6 +370,38 @@ describe('createHousesRepository', () => {
     expect(insertIndex).toBeGreaterThan(deleteIndex);
   });
 
+  it('coerces a null full_address from the server to empty string instead of violating the NOT NULL column', async () => {
+    const db = createMockDb();
+    db.getFirstAsync.mockResolvedValue(null);
+    const repo = createHousesRepository(db);
+
+    const apiHouse = {
+      id: 100,
+      organization_id: null,
+      city: 'Москва',
+      street: 'ул. Ленина',
+      number: '5',
+      full_address: null,
+      execpt_service_times: [],
+      house_tariff: null,
+      files: [],
+    } as unknown as HouseDetailed;
+
+    await repo.upsertFromServer(apiHouse);
+
+    const houseInsert = db.runAsync.mock.calls.find(([sql]) =>
+      sql.startsWith('INSERT OR REPLACE INTO houses'),
+    );
+    expect(houseInsert).toBeDefined();
+    const columns = houseInsert![0]
+      .match(/INSERT OR REPLACE INTO houses \(([^)]+)\)/)![1]
+      .split(',')
+      .map((c) => c.trim());
+    const fullAddressIndex = columns.indexOf('full_address');
+    expect(fullAddressIndex).toBeGreaterThanOrEqual(0);
+    expect(houseInsert![1][fullAddressIndex]).toBe('');
+  });
+
   it('reuses an existing offline-created local_id instead of switching to srv:<id>, and uses it for house_tariffs/except_service_times/house_files too', async () => {
     const db = createMockDb();
     db.getFirstAsync.mockImplementation((sql: string) => {
