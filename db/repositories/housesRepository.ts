@@ -141,23 +141,32 @@ export function createHousesRepository(db: SqlExecutor): HousesRepository {
       const row = houseDetailToRow(house, organizationLocalId, localId);
       const houseColumns = Object.keys(row);
 
-      // Read outside the transaction below — cheap, and diffing needs this
-      // "before" snapshot regardless of what the transaction ends up doing.
-      const existingFiles = await db.getAllAsync<{ server_id: number; url: string; local_path: string | null }>(
-        'SELECT server_id, url, local_path FROM house_files WHERE house_local_id = ?;',
-        [localId],
-      );
-      const existingByServerId = new Map(existingFiles.map((f) => [f.server_id, f]));
-      const incomingIds = new Set((house.files ?? []).map((f) => f.id));
-
       const stalePaths: string[] = [];
-      for (const existing of existingFiles) {
-        if (!incomingIds.has(existing.server_id) && existing.local_path) {
-          stalePaths.push(existing.local_path);
-        }
-      }
 
       await db.withTransactionAsync(async () => {
+        // Read inside the transaction — setFileLocalPath (sync/fileCache.ts's
+        // ensureFileCached) is a bare, untransacted UPDATE that can land at
+        // any time, independent of sync cycles (e.g. a user opening a photo
+        // viewer). Reading this "before" snapshot outside the transaction
+        // would open a TOCTOU window: a concurrent setFileLocalPath landing
+        // between the read and this transaction's DELETE/INSERT could leave
+        // a freshly-cached file's local_path silently overwritten, or — in
+        // the changed-URL case — never reported as stale, permanently
+        // orphaning it on disk. Reading here, on the same shared connection,
+        // closes that window.
+        const existingFiles = await db.getAllAsync<{ server_id: number; url: string; local_path: string | null }>(
+          'SELECT server_id, url, local_path FROM house_files WHERE house_local_id = ?;',
+          [localId],
+        );
+        const existingByServerId = new Map(existingFiles.map((f) => [f.server_id, f]));
+        const incomingIds = new Set((house.files ?? []).map((f) => f.id));
+
+        for (const existing of existingFiles) {
+          if (!incomingIds.has(existing.server_id) && existing.local_path) {
+            stalePaths.push(existing.local_path);
+          }
+        }
+
         await db.runAsync(
           `INSERT OR REPLACE INTO houses (${houseColumns.join(', ')}) VALUES (${houseColumns.map(() => '?').join(', ')});`,
           houseColumns.map((c) => row[c]),
