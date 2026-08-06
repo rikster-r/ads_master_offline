@@ -1,30 +1,19 @@
 // components/SyncStatusIndicator.tsx
 import React from 'react';
-import { ActivityIndicator, Alert, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { GeistText } from '@/components/GeistText';
+import { useRouter } from 'expo-router';
 import { useSyncStatus } from '@/hooks/useSyncStatus';
-import { getDb } from '@/db/client';
-import { getFailedOperations } from '@/sync/failedOperations';
 import { maybeRunSyncCycle } from '@/hooks/useNetworkSync';
-
-const ENTITY_LABELS: Record<string, string> = {
-  house: 'Дом',
-  organization: 'Организация',
-  employee: 'Сотрудник',
-};
 
 export const SyncStatusIndicator: React.FC = () => {
   const status = useSyncStatus();
+  const router = useRouter();
 
   const handlePress = async () => {
     if (status.failedCount > 0) {
-      const db = await getDb();
-      const failed = await getFailedOperations(db);
-      const message = failed
-        .map((f) => `${ENTITY_LABELS[f.type] ?? f.type}: ${f.lastError ?? 'неизвестная ошибка'}`)
-        .join('\n');
-      Alert.alert('Ошибки синхронизации', message || 'Нет деталей об ошибках');
+      router.push('/sync-issues');
       return;
     }
     await maybeRunSyncCycle();
