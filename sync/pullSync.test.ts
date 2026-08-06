@@ -609,6 +609,7 @@ function createFakeOrganizationsRepository(
       this.replaceEmployeesCalls.push({ organizationServerId, employees, protectedLocalIds });
     },
     async removeEmployeeByServerId() {},
+    async removeEmployeeByLocalId() {},
     async removeByServerId(serverId: number) {
       this.removed.push(serverId);
     },

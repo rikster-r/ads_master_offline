@@ -35,6 +35,10 @@ export interface OrganizationsRepository {
     protectedLocalIds: Set<string>,
   ): Promise<void>;
   removeEmployeeByServerId(employeeServerId: number): Promise<void>;
+  // Companion to removeEmployeeByServerId for an employee that was never
+  // synced (server_id null — an offline create whose own POST failed). See
+  // sync/failedOperations.ts's discardFailedOperation.
+  removeEmployeeByLocalId(employeeLocalId: string): Promise<void>;
   removeByServerId(serverId: number): Promise<void>;
 }
 
@@ -276,6 +280,10 @@ export function createOrganizationsRepository(db: SqlExecutor): OrganizationsRep
 
     async removeEmployeeByServerId(employeeServerId: number) {
       await db.runAsync('DELETE FROM employees WHERE server_id = ?;', [employeeServerId]);
+    },
+
+    async removeEmployeeByLocalId(employeeLocalId: string) {
+      await db.runAsync('DELETE FROM employees WHERE local_id = ?;', [employeeLocalId]);
     },
 
     async removeByServerId(serverId: number) {

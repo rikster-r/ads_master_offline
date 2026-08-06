@@ -366,6 +366,17 @@ describe('createOrganizationsRepository', () => {
     ]);
   });
 
+  it('removeEmployeeByLocalId deletes the employee row by local_id', async () => {
+    const db = createMockDb();
+    const repo = createOrganizationsRepository(db);
+
+    await repo.removeEmployeeByLocalId('emp-local-1');
+
+    expect(db.runAsync).toHaveBeenCalledWith('DELETE FROM employees WHERE local_id = ?;', [
+      'emp-local-1',
+    ]);
+  });
+
   it('removeByServerId deletes employees, nulls out houses/house_tariffs, then deletes the organization, in a transaction', async () => {
     const db = createMockDb();
     db.getFirstAsync.mockResolvedValue({ local_id: 'srv:7' });

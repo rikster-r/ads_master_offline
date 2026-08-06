@@ -92,6 +92,7 @@ function createFakeOrganizationsRepository(): OrganizationsRepository & {
       this.employeesByOrg[organizationServerId] = employees;
     },
     async removeEmployeeByServerId() {},
+    async removeEmployeeByLocalId() {},
     async removeByServerId() {},
   };
 }
