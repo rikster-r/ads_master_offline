@@ -3,6 +3,7 @@ import { useCallback, useState } from 'react';
 import { ActivityIndicator, Alert, FlatList, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
 import { GeistText } from '@/components/GeistText';
 import ItemDetailsHeader from '@/components/ui/ItemDetailsHeader';
 import { getDb } from '@/db/client';
@@ -13,6 +14,25 @@ const ENTITY_LABELS: Record<string, string> = {
   organization: 'Организация',
   employee: 'Сотрудник',
 };
+
+// The API sends two shapes of error under lastError: a Laravel-style
+// validation payload — {"message": "...", "errors": {"field": ["msg"]}} —
+// where `message` already summarizes the field errors ("...и ещё N ошибка"),
+// or an arbitrary string (network failure text, a stray server message,
+// anything not worth structuring). Extract the readable summary from the
+// first shape; pass the second through unchanged rather than risk hiding a
+// message we don't recognize.
+function readableError(raw: string): string {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && typeof (parsed as { message?: unknown }).message === 'string') {
+      return (parsed as { message: string }).message;
+    }
+  } catch {
+    // Not JSON — a plain-text error, shown as-is below.
+  }
+  return raw;
+}
 
 const SyncIssuesScreen = () => {
   const router = useRouter();
@@ -96,9 +116,12 @@ const SyncIssuesScreen = () => {
                   {ENTITY_LABELS[item.type] ?? item.type}: {item.label}
                 </GeistText>
                 {item.lastError && (
-                  <GeistText weight={400} style={styles.cardError}>
-                    {item.lastError}
-                  </GeistText>
+                  <View style={styles.errorBox}>
+                    <Ionicons name="alert-circle-outline" size={15} color="#B91C1C" style={styles.errorIcon} />
+                    <GeistText weight={400} style={styles.cardError}>
+                      {readableError(item.lastError)}
+                    </GeistText>
+                  </View>
                 )}
                 <View style={styles.actions}>
                   <TouchableOpacity
@@ -175,10 +198,23 @@ const styles = StyleSheet.create({
     fontSize: 15,
     color: '#18181B',
   },
+  errorBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 6,
+    marginTop: 8,
+    padding: 10,
+    borderRadius: 8,
+    backgroundColor: '#FEF2F2',
+  },
+  errorIcon: {
+    marginTop: 1,
+  },
   cardError: {
+    flex: 1,
     fontSize: 13,
+    lineHeight: 18,
     color: '#B91C1C',
-    marginTop: 6,
   },
   actions: {
     flexDirection: 'row',
