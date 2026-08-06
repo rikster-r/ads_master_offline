@@ -11,8 +11,6 @@ module.exports = {
     android: {
       edgeToEdgeEnabled: true,
       package: 'com.riksterr.adsmasteroffline',
-      googleServicesFile:
-        process.env.GOOGLE_SERVICES_JSON || './google-services.json',
     },
     ios: {
       supportsTablet: true,
