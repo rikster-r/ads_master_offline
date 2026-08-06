@@ -3,6 +3,7 @@ import type { SqlExecutor, EntityType, EntityRef } from '@/db/repositories/types
 import { apiPostJson, apiPutJson, apiDeleteJson, type ApiSendResult } from './httpClient';
 import * as SecureStore from 'expo-secure-store';
 import { refreshCounts } from './syncStatus';
+import { ENTITY_TABLE, resolveEntityServerId, getReferencedRefs } from './entityRefs';
 
 interface PendingOperationRow {
   id: number;
@@ -17,12 +18,6 @@ interface PendingOperationRow {
   primary_entity_local_id: string;
   affected_entities: string;
 }
-
-const ENTITY_TABLE: Record<EntityType, string> = {
-  house: 'houses',
-  organization: 'organizations',
-  employee: 'employees',
-};
 
 type FailureListener = (message: string) => void;
 let failureListener: FailureListener | null = null;
@@ -62,34 +57,13 @@ export async function pushQueue(): Promise<void> {
   }
 }
 
-async function resolveServerId(
-  db: SqlExecutor,
-  entityType: EntityType,
-  localId: string,
-  resolvedThisPass: Map<string, number>,
-): Promise<number | null> {
-  const key = `${entityType}:${localId}`;
-  if (resolvedThisPass.has(key)) return resolvedThisPass.get(key)!;
-
-  const table = ENTITY_TABLE[entityType];
-  const row = await db.getFirstAsync<{ server_id: number | null }>(
-    `SELECT server_id FROM ${table} WHERE local_id = ?;`,
-    [localId],
-  );
-  if (row?.server_id != null) {
-    resolvedThisPass.set(key, row.server_id);
-    return row.server_id;
-  }
-  return null;
-}
-
 async function isBlockedByFailedCreate(
   db: SqlExecutor,
   entityType: EntityType,
   localId: string,
   resolvedThisPass: Map<string, number>,
 ): Promise<boolean> {
-  const resolved = await resolveServerId(db, entityType, localId, resolvedThisPass);
+  const resolved = await resolveEntityServerId(db, entityType, localId, resolvedThisPass);
   if (resolved !== null) return false;
 
   // Не резолвится — либо create ещё pending (нормально, попробуем в
@@ -161,16 +135,7 @@ export async function runPushQueuePass(): Promise<void> {
     // если их local_id реально встречается текстом в endpoint_template/
     // body_json этой операции — они не обязаны быть primary, чтобы иметь
     // значение (пример: house/employee ссылки в том же составном PUT выше).
-    const nonPrimaryReferencedRefs = affected.filter(
-      (ref) => op.endpoint_template.includes(ref.localId) || op.body_json.includes(ref.localId),
-    );
-    const referencedRefs: EntityRef[] =
-      op.method === 'POST'
-        ? nonPrimaryReferencedRefs
-        : [
-            { type: op.primary_entity_type, localId: op.primary_entity_local_id },
-            ...nonPrimaryReferencedRefs,
-          ];
+    const referencedRefs = getReferencedRefs(op, affected, op.method !== 'POST');
 
     let blocked = false;
     for (const ref of referencedRefs) {
@@ -196,7 +161,7 @@ export async function runPushQueuePass(): Promise<void> {
     let allResolved = true;
     const resolutions: { localId: string; serverId: number }[] = [];
     for (const ref of referencedRefs) {
-      const serverId = await resolveServerId(db, ref.type, ref.localId, resolvedThisPass);
+      const serverId = await resolveEntityServerId(db, ref.type, ref.localId, resolvedThisPass);
       if (serverId === null) {
         allResolved = false;
         break;
