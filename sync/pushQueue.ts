@@ -201,22 +201,17 @@ export async function runPushQueuePass(): Promise<void> {
       //
       // dirty очищается ПОСЛЕ удаления текущей строки и только если для той
       // же сущности (primary_entity_type/primary_entity_local_id) не
-      // осталось ДРУГИХ pending-операций. Без этой проверки успех одной из
-      // нескольких независимо поставленных в очередь операций над одной и
-      // той же сущностью (например, EditInfo.tsx и EditExtra.tsx над одним
-      // домом, поставленные в очередь офлайн одна за другой) безусловно
-      // сбрасывал dirty в 0, хотя вторая операция ещё не отправлена/не
-      // резолвлена (или впоследствии провалится 422) — сущность ложно
-      // выглядела бы "полностью синхронизированной". `status = 'failed'`
-      // сознательно не считается блокирующим здесь: проваленная (422)
-      // операция не находится "в ожидании отправки" — она уже получила
-      // терминальный ответ от сервера и висит в очереди только как
-      // артефакт для будущего Plan 4 UI (просмотр/отмена ошибок), а не как
-      // операция, которая когда-либо будет доотправлена автоматически;
-      // если бы failed тоже блокировал dirty-clear, сущность с любой
-      // 422-историей никогда не смогла бы снова отобразиться как
-      // синхронизированная в Plan 4, даже когда все её актуальные правки
-      // успешно долетели.
+      // осталось ДРУГИХ активных операций — 'pending' ИЛИ 'failed'. Ранее
+      // 'failed' сознательно не считался блокирующим (терминальная 422
+      // рассматривалась как инертный артефакт без способа на неё повлиять).
+      // Теперь способ есть: sync/failedOperations.ts's discardFailedOperation
+      // даёт пользователю явно разрешить проваленную операцию (retry через
+      // повторное редактирование или полный отказ). Пока проваленная правка
+      // не разрешена явно, сущность обязана оставаться dirty — иначе она
+      // выглядела бы "полностью синхронизированной" при том, что часть её
+      // локальных изменений никогда не долетела до сервера и рискует быть
+      // молча перезаписана следующим Pull (для домов) или просто зависнуть
+      // невидимо (для организаций/сотрудников) — см. design spec, §1.
       await db.withTransactionAsync(async () => {
         if (newServerId != null) {
           await db.runAsync(`UPDATE ${table} SET server_id = ? WHERE local_id = ?;`, [
@@ -231,15 +226,15 @@ export async function runPushQueuePass(): Promise<void> {
         // correct regardless of statement order, so a future refactor that
         // moves this check before the DELETE (or removes the DELETE-first
         // ordering entirely) can't reintroduce the current op's own row as a
-        // false "other pending operation" and get an entity stuck dirty=1
+        // false "other active operation" and get an entity stuck dirty=1
         // forever.
-        const otherPending = await db.getFirstAsync<{ id: number }>(
+        const otherActive = await db.getFirstAsync<{ id: number }>(
           `SELECT id FROM pending_operations
-           WHERE primary_entity_type = ? AND primary_entity_local_id = ? AND status = 'pending' AND id != ?
+           WHERE primary_entity_type = ? AND primary_entity_local_id = ? AND status IN ('pending', 'failed') AND id != ?
            LIMIT 1;`,
           [op.primary_entity_type, op.primary_entity_local_id, op.id],
         );
-        if (!otherPending) {
+        if (!otherActive) {
           await db.runAsync(`UPDATE ${table} SET dirty = 0 WHERE local_id = ?;`, [
             op.primary_entity_local_id,
           ]);

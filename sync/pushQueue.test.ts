@@ -100,13 +100,16 @@ function createFakeDb(state: FakeState): FakeDb {
       return matches[0] ? { status: matches[0].status } : null;
     }
 
-    if (sql.includes('SELECT id FROM pending_operations') && sql.includes("status = 'pending'")) {
+    if (
+      sql.includes('SELECT id FROM pending_operations') &&
+      sql.includes("status IN ('pending', 'failed')")
+    ) {
       const [entityType, localId, excludeId] = params as [EntityType, string, number];
       const match = state.pendingOperations.find(
         (op) =>
           op.primary_entity_type === entityType &&
           op.primary_entity_local_id === localId &&
-          op.status === 'pending' &&
+          (op.status === 'pending' || op.status === 'failed') &&
           op.id !== excludeId,
       );
       return match ? { id: match.id } : null;
@@ -408,14 +411,16 @@ describe('pushQueue', () => {
     expect(state.houses.get('h-1')!.dirty).toBe(0);
   });
 
-  it("on 2xx: clears dirty even though another operation for the same entity still has status 'failed' — a terminal (e.g. 422'd) sibling must not block the dirty-clear", async () => {
+  it("on 2xx: does NOT clear dirty while another operation for the same entity still has status 'failed' — a failed sibling must keep the entity protected until explicitly resolved", async () => {
     const state = createFakeState();
     state.houses.set('h-1', { local_id: 'h-1', server_id: 10, dirty: 1 });
     state.pendingOperations.push(
       // A prior operation on this same house already failed terminally
-      // (e.g. a 422) and is still sitting in pending_operations as an
-      // artifact for future UI, but it is NOT 'pending' — it must not count
-      // as "another pending operation" for this entity.
+      // (e.g. a 422) and is still sitting in pending_operations. Unlike the
+      // old behavior, this now KEEPS the entity dirty — it represents an
+      // edit that never reached the server, and only discarding it (see
+      // sync/failedOperations.ts's discardFailedOperation) should be able
+      // to clear that protection.
       makeOp({
         id: 1,
         created_at: 'A',
@@ -447,15 +452,13 @@ describe('pushQueue', () => {
     await pushQueue();
 
     // Only the pending op (id 2) was ever sent — the failed op (id 1) is
-    // excluded from the 'pending'-only query used to select the work queue.
+    // excluded from the 'pending'-only work-queue query.
     expect(httpClient.apiPutJson).toHaveBeenCalledTimes(1);
-    // The failed op remains untouched in pending_operations (terminal
-    // artifact); the succeeded op is removed.
+    // The failed op remains untouched; the succeeded op is removed.
     expect(state.pendingOperations.find((o) => o.id === 1)?.status).toBe('failed');
     expect(state.pendingOperations.find((o) => o.id === 2)).toBeUndefined();
-    // Despite the failed sibling still existing for this entity, dirty
-    // clears because no *pending* sibling remains.
-    expect(state.houses.get('h-1')!.dirty).toBe(0);
+    // The failed sibling now DOES block the dirty-clear.
+    expect(state.houses.get('h-1')!.dirty).toBe(1);
   });
 
   it('sends a create (POST) operation even though the entity being created has no server_id yet — its own local_id never appears in its own request, so it must not require self-resolution', async () => {
