@@ -135,6 +135,51 @@ describe('pullHouses', () => {
     expect(housesRepo.upserted).toHaveLength(0);
   });
 
+  it('does NOT fetch detail or upsert a house whose updated_at differs but is locally dirty (unsynced edit in progress)', async () => {
+    const localHouses: LocalHouse[] = [
+      { id: 1, updated_at: '2026-01-01T00:00:00Z', local_id: 'srv:1' } as LocalHouse,
+    ];
+    const housesRepo = createFakeHousesRepository(localHouses);
+    housesRepo.getDirtyFlagsByServerId = async () => [{ server_id: 1, dirty: 1 }];
+    const db = createFakeDb([]);
+    const detailFetches: string[] = [];
+    const fetchJson = async <T,>(path: string): Promise<T> => {
+      if (path === '/houses/1') detailFetches.push(path);
+      const responses: Record<string, unknown> = {
+        '/houses?per_page=100&page=1': {
+          data: [{ id: 1, updated_at: '2026-02-01T00:00:00Z' }], // differs from local
+          meta: { current_page: 1, last_page: 1 },
+        },
+      };
+      return responses[path] as T;
+    };
+
+    await pullHouses({ fetchJson, housesRepo, db });
+
+    expect(detailFetches).toHaveLength(0);
+    expect(housesRepo.upserted).toHaveLength(0);
+  });
+
+  it('DOES fetch detail and upsert a changed house that is NOT dirty', async () => {
+    const localHouses: LocalHouse[] = [
+      { id: 1, updated_at: '2026-01-01T00:00:00Z', local_id: 'srv:1' } as LocalHouse,
+    ];
+    const housesRepo = createFakeHousesRepository(localHouses);
+    housesRepo.getDirtyFlagsByServerId = async () => [{ server_id: 1, dirty: 0 }];
+    const db = createFakeDb([]);
+    const fetchJson = buildFetchJson({
+      '/houses?per_page=100&page=1': {
+        data: [{ id: 1, updated_at: '2026-02-01T00:00:00Z' }],
+        meta: { current_page: 1, last_page: 1 },
+      },
+      '/houses/1': { id: 1, updated_at: '2026-02-01T00:00:00Z' },
+    });
+
+    await pullHouses({ fetchJson, housesRepo, db });
+
+    expect(housesRepo.upserted.map((h) => h.id)).toEqual([1]);
+  });
+
   it('fetches detail and upserts a house id that is new (not present locally at all)', async () => {
     const housesRepo = createFakeHousesRepository([]);
     const db = createFakeDb([]);

@@ -65,18 +65,22 @@ export async function pullHouses(deps: {
   housesRepo: HousesRepository;
   db: SqlExecutor;
 }): Promise<void> {
-  const [summaries, localHouses] = await Promise.all([
+  const [summaries, localHouses, dirtyFlags] = await Promise.all([
     fetchAllHouseSummaries(deps.fetchJson),
     deps.housesRepo.getAllSummaries(),
+    deps.housesRepo.getDirtyFlagsByServerId(),
   ]);
 
   const localByServerId = new Map(
     localHouses.filter((h) => h.id != null).map((h) => [h.id, h]),
   );
+  const dirtyByServerId = new Map(dirtyFlags.map((d) => [d.server_id, d.dirty]));
 
   const changed = summaries.filter((summary) => {
     const local = localByServerId.get(summary.id);
-    return !local || local.updated_at !== summary.updated_at;
+    if (!local) return true; // new house — always fetch
+    if (dirtyByServerId.get(summary.id) === 1) return false; // unsynced local edit — protected
+    return local.updated_at !== summary.updated_at;
   });
 
   const stalePaths: string[] = [];
