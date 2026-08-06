@@ -1,4 +1,4 @@
-import { getFailedOperations } from './failedOperations';
+import { getFailedOperations, discardFailedOperation } from './failedOperations';
 import type { SqlExecutor } from '@/db/repositories/types';
 
 function createFakeDb(overrides: Record<string, unknown> = {}): SqlExecutor {
@@ -211,5 +211,173 @@ describe('getFailedOperations', () => {
     const result = await getFailedOperations(db);
 
     expect(result[0].allReferencedResolved).toBe(false);
+  });
+});
+
+describe('discardFailedOperation', () => {
+  // Some tests below (the POST/cascade-delete ones) use jest.doMock to
+  // substitute a fake repository module for just that one test. Cleanup
+  // lives here, not as the last line of each test body, so a mock can never
+  // leak into later tests even if an earlier assertion in the same test
+  // throws first.
+  afterEach(() => {
+    jest.dontMock('@/db/repositories/housesRepository');
+    jest.dontMock('@/db/repositories/organizationsRepository');
+    jest.dontMock('./fileCache');
+  });
+
+  function createDiscardFakeDb(overrides: Record<string, unknown> = {}): SqlExecutor & {
+    deletedOpIds: number[];
+    runCalls: { sql: string; params: unknown[] }[];
+  } {
+    const deletedOpIds: number[] = [];
+    const runCalls: { sql: string; params: unknown[] }[] = [];
+    const runAsync = jest.fn(async (sql: string, params: unknown[]) => {
+      runCalls.push({ sql, params });
+      if (sql.includes('DELETE FROM pending_operations WHERE id = ?')) {
+        deletedOpIds.push(params[0] as number);
+      }
+      return { changes: 1, lastInsertRowId: 1 };
+    });
+    return {
+      execAsync: jest.fn(),
+      runAsync,
+      withTransactionAsync: jest.fn(async (task) => task()),
+      getAllAsync: jest.fn().mockResolvedValue([]),
+      getFirstAsync: jest.fn().mockResolvedValue(null),
+      deletedOpIds,
+      runCalls,
+      ...overrides,
+    } as unknown as SqlExecutor & { deletedOpIds: number[]; runCalls: { sql: string; params: unknown[] }[] };
+  }
+
+  it('a resolved PUT/DELETE failure: deletes the op and clears dirty when nothing else remains active for the entity', async () => {
+    const db = createDiscardFakeDb({
+      getFirstAsync: jest.fn(async (sql: string) => {
+        if (sql.includes('FROM pending_operations WHERE id'))
+          return { method: 'PUT', primary_entity_type: 'organization', primary_entity_local_id: 'org-1' };
+        if (sql.includes("status IN ('pending', 'failed')")) return null; // nothing else active
+        return null;
+      }),
+    });
+
+    await discardFailedOperation(db, 42);
+
+    expect(db.deletedOpIds).toContain(42);
+    expect(db.runCalls.some((c) => c.sql.includes('UPDATE organizations SET dirty = 0'))).toBe(true);
+  });
+
+  it('a resolved PUT/DELETE failure: does NOT clear dirty when another active op remains for the entity', async () => {
+    const db = createDiscardFakeDb({
+      getFirstAsync: jest.fn(async (sql: string) => {
+        if (sql.includes('FROM pending_operations WHERE id'))
+          return { method: 'PUT', primary_entity_type: 'organization', primary_entity_local_id: 'org-1' };
+        if (sql.includes("status IN ('pending', 'failed')")) return { id: 99 }; // still active
+        return null;
+      }),
+    });
+
+    await discardFailedOperation(db, 42);
+
+    expect(db.runCalls.some((c) => c.sql.includes('UPDATE organizations SET dirty = 0'))).toBe(false);
+  });
+
+  it('a resolved PUT failure on a house: clears server_updated_at to NULL so the next Pull re-fetches it', async () => {
+    const db = createDiscardFakeDb({
+      getFirstAsync: jest.fn(async (sql: string) => {
+        if (sql.includes('FROM pending_operations WHERE id'))
+          return { method: 'PUT', primary_entity_type: 'house', primary_entity_local_id: 'h-1' };
+        return null;
+      }),
+    });
+
+    await discardFailedOperation(db, 42);
+
+    expect(
+      db.runCalls.some(
+        (c) =>
+          c.sql.includes('UPDATE houses SET server_updated_at = NULL') &&
+          (c.params as unknown[])[0] === 'h-1',
+      ),
+    ).toBe(true);
+  });
+
+  it('a resolved PUT failure on an organization: does NOT touch server_updated_at (organizations self-heal via Pull already)', async () => {
+    const db = createDiscardFakeDb({
+      getFirstAsync: jest.fn(async (sql: string) => {
+        if (sql.includes('FROM pending_operations WHERE id'))
+          return { method: 'PUT', primary_entity_type: 'organization', primary_entity_local_id: 'org-1' };
+        return null;
+      }),
+    });
+
+    await discardFailedOperation(db, 42);
+
+    expect(db.runCalls.some((c) => c.sql.includes('server_updated_at'))).toBe(false);
+  });
+
+  it('a failed POST (house create): cascade-deletes the orphaned house and purges sibling pending ops referencing it', async () => {
+    const removedLocalIds: string[] = [];
+    jest.doMock('@/db/repositories/housesRepository', () => ({
+      removeHouseCascade: jest.fn(async (_db: unknown, localId: string) => {
+        removedLocalIds.push(localId);
+        return ['file:///cache/stale.jpg'];
+      }),
+    }));
+    jest.resetModules();
+    const { discardFailedOperation: discard } = require('./failedOperations');
+
+    const db = createDiscardFakeDb({
+      getFirstAsync: jest.fn(async (sql: string) => {
+        if (sql.includes('FROM pending_operations WHERE id'))
+          return { method: 'POST', primary_entity_type: 'house', primary_entity_local_id: 'h-orphan' };
+        return null;
+      }),
+      getAllAsync: jest.fn(async (sql: string) => {
+        if (sql.includes("status = 'pending'")) {
+          return [
+            {
+              id: 7,
+              affected_entities: JSON.stringify([{ type: 'house', localId: 'h-orphan' }]),
+            },
+            {
+              id: 8,
+              affected_entities: JSON.stringify([{ type: 'house', localId: 'unrelated' }]),
+            },
+          ];
+        }
+        return [];
+      }),
+    });
+
+    await discard(db, 42);
+
+    expect(removedLocalIds).toEqual(['h-orphan']);
+    // The sibling referencing the deleted house (id 7) is purged; the
+    // unrelated one (id 8) is left alone.
+    expect(db.deletedOpIds).toEqual(expect.arrayContaining([42, 7]));
+    expect(db.deletedOpIds).not.toContain(8);
+  });
+
+  it('a failed POST (house create): calls cleanupStaleFiles with the cascade-deleted house_files paths', async () => {
+    jest.doMock('@/db/repositories/housesRepository', () => ({
+      removeHouseCascade: jest.fn().mockResolvedValue(['file:///cache/stale.jpg']),
+    }));
+    const mockCleanup = jest.fn();
+    jest.doMock('./fileCache', () => ({ cleanupStaleFiles: mockCleanup }));
+    jest.resetModules();
+    const { discardFailedOperation: discard } = require('./failedOperations');
+
+    const db = createDiscardFakeDb({
+      getFirstAsync: jest.fn(async (sql: string) => {
+        if (sql.includes('FROM pending_operations WHERE id'))
+          return { method: 'POST', primary_entity_type: 'house', primary_entity_local_id: 'h-orphan' };
+        return null;
+      }),
+    });
+
+    await discard(db, 42);
+
+    expect(mockCleanup).toHaveBeenCalledWith(['file:///cache/stale.jpg']);
   });
 });

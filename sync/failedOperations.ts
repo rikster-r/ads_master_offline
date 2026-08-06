@@ -1,5 +1,12 @@
 import type { SqlExecutor, EntityType, EntityRef } from '@/db/repositories/types';
-import { resolveEntityServerId, getReferencedRefs } from './entityRefs';
+import { resolveEntityServerId, getReferencedRefs, ENTITY_TABLE } from './entityRefs';
+import { removeHouseCascade } from '@/db/repositories/housesRepository';
+import {
+  removeOrganizationCascade,
+  createOrganizationsRepository,
+} from '@/db/repositories/organizationsRepository';
+import { cleanupStaleFiles } from './fileCache';
+import { refreshCounts } from './syncStatus';
 
 export interface FailedOperation {
   id: number;
@@ -92,4 +99,79 @@ export async function getFailedOperations(db: SqlExecutor): Promise<FailedOperat
   }
 
   return results;
+}
+
+interface DiscardOpRow {
+  method: 'POST' | 'PUT' | 'DELETE';
+  primary_entity_type: EntityType;
+  primary_entity_local_id: string;
+}
+
+export async function discardFailedOperation(db: SqlExecutor, opId: number): Promise<void> {
+  const op = await db.getFirstAsync<DiscardOpRow>(
+    'SELECT method, primary_entity_type, primary_entity_local_id FROM pending_operations WHERE id = ?;',
+    [opId],
+  );
+  if (!op) return; // already discarded/gone
+
+  let stalePaths: string[] = [];
+
+  await db.withTransactionAsync(async () => {
+    await db.runAsync('DELETE FROM pending_operations WHERE id = ?;', [opId]);
+
+    if (op.method === 'POST') {
+      if (op.primary_entity_type === 'house') {
+        stalePaths = await removeHouseCascade(db, op.primary_entity_local_id);
+      } else if (op.primary_entity_type === 'organization') {
+        await removeOrganizationCascade(db, op.primary_entity_local_id);
+      } else {
+        await createOrganizationsRepository(db).removeEmployeeByLocalId(op.primary_entity_local_id);
+      }
+
+      // Purge any other pending_operations row still referencing this
+      // now-deleted entity — mirrors pullHouses's server-deleted-house
+      // cleanup in sync/pullSync.ts. Scoped to 'pending' only, same as that
+      // existing precedent (a lingering 'failed' sibling is harmless: it's
+      // simply dropped by getFailedOperations's missing-entity fallback).
+      const others = await db.getAllAsync<{ id: number; affected_entities: string }>(
+        `SELECT id, affected_entities FROM pending_operations WHERE status = 'pending';`,
+        [],
+      );
+      for (const other of others) {
+        const refs = JSON.parse(other.affected_entities) as EntityRef[];
+        if (
+          refs.some(
+            (r) => r.type === op.primary_entity_type && r.localId === op.primary_entity_local_id,
+          )
+        ) {
+          await db.runAsync('DELETE FROM pending_operations WHERE id = ?;', [other.id]);
+        }
+      }
+    } else if (op.primary_entity_type === 'house') {
+      // §3a: revert the abandoned edit's data by forcing the next Pull to
+      // treat this house as changed, regardless of whether updated_at
+      // actually differs — the failed PUT never reached the server, so
+      // server_updated_at was never touched and still matches, which would
+      // otherwise make pullHouses skip it forever.
+      await db.runAsync('UPDATE houses SET server_updated_at = NULL WHERE local_id = ?;', [
+        op.primary_entity_local_id,
+      ]);
+    }
+
+    const table = ENTITY_TABLE[op.primary_entity_type];
+    const otherActive = await db.getFirstAsync<{ id: number }>(
+      `SELECT id FROM pending_operations
+       WHERE primary_entity_type = ? AND primary_entity_local_id = ? AND status IN ('pending', 'failed')
+       LIMIT 1;`,
+      [op.primary_entity_type, op.primary_entity_local_id],
+    );
+    if (!otherActive) {
+      await db.runAsync(`UPDATE ${table} SET dirty = 0 WHERE local_id = ?;`, [
+        op.primary_entity_local_id,
+      ]);
+    }
+  });
+
+  if (stalePaths.length > 0) await cleanupStaleFiles(stalePaths);
+  await refreshCounts(db);
 }
