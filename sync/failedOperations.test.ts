@@ -155,6 +155,37 @@ describe('getFailedOperations', () => {
     expect(result).toEqual([]);
   });
 
+  it('keeps a failed DELETE row whose primary entity is already gone locally, with a fallback label', async () => {
+    const db = createFakeDb({
+      getAllAsync: jest.fn().mockResolvedValue([
+        {
+          id: 5,
+          method: 'DELETE',
+          primary_entity_type: 'house',
+          primary_entity_local_id: 'h-deleted',
+          last_error: 'Server rejected delete: 422',
+          endpoint_template: '/houses/h-deleted',
+          body_json: '{}',
+          affected_entities: JSON.stringify([{ type: 'house', localId: 'h-deleted' }]),
+        },
+      ]),
+      getFirstAsync: jest.fn().mockResolvedValue(null), // entity row was already removed optimistically
+    });
+
+    const result = await getFailedOperations(db);
+
+    expect(result).toHaveLength(1);
+    expect(result[0]).toMatchObject({
+      id: 5,
+      type: 'house',
+      method: 'DELETE',
+      localId: 'h-deleted',
+      lastError: 'Server rejected delete: 422',
+      parentOrganizationLocalId: null,
+    });
+    expect(result[0].label).toEqual(expect.stringContaining('удал'));
+  });
+
   it('sets allReferencedResolved to false when a non-primary referenced entity has no server_id', async () => {
     const db = createFakeDb({
       getAllAsync: jest.fn().mockResolvedValue([

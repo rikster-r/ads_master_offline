@@ -8,6 +8,12 @@ import {
 import { cleanupStaleFiles } from './fileCache';
 import { refreshCounts } from './syncStatus';
 
+const DELETED_ENTITY_LABELS: Record<EntityType, string> = {
+  house: 'Дом (запись удалена)',
+  organization: 'Организация (запись удалена)',
+  employee: 'Сотрудник (запись удалена)',
+};
+
 export interface FailedOperation {
   id: number;
   type: EntityType;
@@ -73,7 +79,14 @@ export async function getFailedOperations(db: SqlExecutor): Promise<FailedOperat
 
   for (const row of rows) {
     const resolved = await resolveLabel(db, row.primary_entity_type, row.primary_entity_local_id);
-    if (!resolved) continue; // entity join found nothing — drop (stale sibling, defensive)
+    if (!resolved && row.method !== 'DELETE') continue; // entity join found nothing — drop (stale sibling, defensive)
+
+    // For a failed DELETE, the local row is normally already gone — it was
+    // removed optimistically by applyLocally when the delete was queued,
+    // before the server ever confirmed it. That's expected, not stale data,
+    // so fall back to a generic label instead of dropping the row.
+    const label = resolved ? resolved.label : DELETED_ENTITY_LABELS[row.primary_entity_type];
+    const parentOrganizationLocalId = resolved ? resolved.parentOrganizationLocalId : null;
 
     const affected = JSON.parse(row.affected_entities) as EntityRef[];
     const refs = getReferencedRefs(row, affected, true);
@@ -92,9 +105,9 @@ export async function getFailedOperations(db: SqlExecutor): Promise<FailedOperat
       method: row.method,
       localId: row.primary_entity_local_id,
       lastError: row.last_error,
-      label: resolved.label,
+      label,
       allReferencedResolved,
-      parentOrganizationLocalId: resolved.parentOrganizationLocalId,
+      parentOrganizationLocalId,
     });
   }
 
