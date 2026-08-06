@@ -5,7 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { GeistText } from '@/components/GeistText';
 import { useSyncStatus } from '@/hooks/useSyncStatus';
 import { getDb } from '@/db/client';
-import { getFailedOperations } from '@/sync/syncStatus';
+import { getFailedOperations } from '@/sync/failedOperations';
 import { maybeRunSyncCycle } from '@/hooks/useNetworkSync';
 
 const ENTITY_LABELS: Record<string, string> = {

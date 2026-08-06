@@ -6,7 +6,6 @@ import {
   __resetSyncStatusForTests,
   refreshCounts,
   refreshLastSyncedAt,
-  getFailedOperations,
 } from './syncStatus';
 import type { SqlExecutor } from '@/db/repositories/types';
 
@@ -99,19 +98,5 @@ describe('refreshLastSyncedAt', () => {
     await refreshLastSyncedAt(db);
 
     expect(getSyncStatus().lastSyncedAt).toBe('2026-08-04T12:00:00.000Z');
-  });
-});
-
-describe('getFailedOperations', () => {
-  it('returns entity type and last_error for every failed operation', async () => {
-    const db = createFakeDb({
-      getAllAsync: jest.fn().mockResolvedValue([
-        { primary_entity_type: 'house', last_error: 'Validation failed' },
-      ]),
-    });
-
-    const result = await getFailedOperations(db);
-
-    expect(result).toEqual([{ type: 'house', lastError: 'Validation failed' }]);
   });
 });

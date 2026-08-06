@@ -67,16 +67,6 @@ export async function refreshLastSyncedAt(db: SqlExecutor): Promise<void> {
   notify();
 }
 
-export async function getFailedOperations(
-  db: SqlExecutor,
-): Promise<{ type: string; lastError: string | null }[]> {
-  const rows = await db.getAllAsync<{ primary_entity_type: string; last_error: string | null }>(
-    `SELECT primary_entity_type, last_error FROM pending_operations WHERE status = 'failed';`,
-    [],
-  );
-  return rows.map((r) => ({ type: r.primary_entity_type, lastError: r.last_error }));
-}
-
 // Module-level state has no natural full-reset point in normal app flow (unlike
 // e.g. pushQueue.ts's isRunning flag, which is always paired release/acquire) —
 // exported strictly for test isolation between test files/cases.
