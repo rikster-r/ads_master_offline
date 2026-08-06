@@ -223,6 +223,26 @@ describe('createHousesRepository', () => {
     expect(result[0].local_id).toBe('local-1');
   });
 
+  it('getDirtyFlagsByServerId selects server_id and dirty for every synced house', async () => {
+    const db = createMockDb();
+    db.getAllAsync.mockResolvedValue([
+      { server_id: 10, dirty: 1 },
+      { server_id: 11, dirty: 0 },
+    ]);
+    const repo = createHousesRepository(db);
+
+    const result = await repo.getDirtyFlagsByServerId();
+
+    expect(db.getAllAsync).toHaveBeenCalledWith(
+      'SELECT server_id, dirty FROM houses WHERE server_id IS NOT NULL;',
+      [],
+    );
+    expect(result).toEqual([
+      { server_id: 10, dirty: 1 },
+      { server_id: 11, dirty: 0 },
+    ]);
+  });
+
   it('getDetailByLocalId looks up by houses.local_id, not server_id, and returns the resolved local_id/organization_local_id', async () => {
     const db = createMockDb();
     db.getFirstAsync.mockResolvedValue({

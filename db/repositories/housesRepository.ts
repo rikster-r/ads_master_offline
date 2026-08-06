@@ -44,6 +44,11 @@ export async function removeHouseCascade(db: SqlExecutor, houseLocalId: string):
 
 export interface HousesRepository {
   getAllSummaries(): Promise<(House & { local_id: string })[]>;
+  // Sync-internal helper (Pull's dirty-overwrite protection, see
+  // pullSync.ts's pullHouses) — deliberately NOT routed through
+  // mapHouseListRow like getAllSummaries, since `dirty` is sync bookkeeping
+  // that must not leak into the app-facing House type.
+  getDirtyFlagsByServerId(): Promise<{ server_id: number; dirty: number }[]>;
   getDetailByServerId(
     serverId: number,
   ): Promise<(HouseDetailed & { local_id: string; organization_local_id: string | null }) | null>;
@@ -101,6 +106,13 @@ export function createHousesRepository(db: SqlExecutor): HousesRepository {
     async getAllSummaries() {
       const rows = await db.getAllAsync<HouseListRow>(`${LIST_SELECT};`, []);
       return rows.map(mapHouseListRow);
+    },
+
+    async getDirtyFlagsByServerId() {
+      return db.getAllAsync<{ server_id: number; dirty: number }>(
+        'SELECT server_id, dirty FROM houses WHERE server_id IS NOT NULL;',
+        [],
+      );
     },
 
     async getSummariesByOrganizationServerId(organizationServerId: number) {
