@@ -228,10 +228,12 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#E4E4E7',
     alignItems: 'center',
+    justifyContent: 'center',
   },
   discardButtonText: {
     fontSize: 14,
     color: '#52525B',
+    textAlign: 'center',
   },
   fixButton: {
     flex: 1,
@@ -239,10 +241,12 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     backgroundColor: '#18181B',
     alignItems: 'center',
+    justifyContent: 'center',
   },
   fixButtonText: {
     fontSize: 14,
     color: '#FFFFFF',
+    textAlign: 'center',
   },
   buttonDisabled: {
     opacity: 0.6,
