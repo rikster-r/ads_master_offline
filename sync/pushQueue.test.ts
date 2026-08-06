@@ -879,7 +879,7 @@ describe('pushQueue', () => {
     ).toBe('T2');
   });
 
-  it("on 2xx for a house op: does NOT refresh baseUpdatedAt of a sibling operation whose status is 'failed' — a terminal (e.g. 422'd) sibling is not 'still resolving' and must be left untouched, mirroring the dirty-clear exclusion policy", async () => {
+  it("on 2xx for a house op: does NOT refresh baseUpdatedAt of a sibling operation whose status is 'failed' — a terminal (e.g. 422'd) sibling is not 'still resolving' and must be left untouched, unlike the dirty-clear check, which now treats a failed sibling as blocking", async () => {
     const state = createFakeState();
     state.houses.set('h-uuid', {
       local_id: 'h-uuid',
