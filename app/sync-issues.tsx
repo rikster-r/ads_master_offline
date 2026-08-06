@@ -1,6 +1,6 @@
 // app/sync-issues.tsx
 import { useCallback, useState } from 'react';
-import { ActivityIndicator, FlatList, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GeistText } from '@/components/GeistText';
@@ -18,6 +18,7 @@ const SyncIssuesScreen = () => {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const [items, setItems] = useState<FailedOperation[] | null>(null);
+  const [processingId, setProcessingId] = useState<number | null>(null);
 
   const load = useCallback(async () => {
     const db = await getDb();
@@ -31,23 +32,39 @@ const SyncIssuesScreen = () => {
   );
 
   const handleDiscard = async (item: FailedOperation) => {
-    const db = await getDb();
-    await discardFailedOperation(db, item.id);
-    await load();
+    setProcessingId(item.id);
+    try {
+      const db = await getDb();
+      await discardFailedOperation(db, item.id);
+      await load();
+    } catch (error) {
+      console.error('Error discarding failed operation:', error);
+      Alert.alert('Ошибка', 'Не удалось отклонить операцию. Проверьте подключение к интернету.');
+    } finally {
+      setProcessingId(null);
+    }
   };
 
   const handleOpenAndFix = async (item: FailedOperation) => {
-    const db = await getDb();
-    await discardFailedOperation(db, item.id);
-    if (item.type === 'house') {
-      router.push({ pathname: '/houses/[id]/edit', params: { id: item.localId } });
-    } else if (item.type === 'organization') {
-      router.push({ pathname: '/organizations/[id]/edit', params: { id: item.localId } });
-    } else if (item.parentOrganizationLocalId) {
-      router.push({
-        pathname: '/organizations/[id]/edit',
-        params: { id: item.parentOrganizationLocalId, tab: 'employees' },
-      });
+    setProcessingId(item.id);
+    try {
+      const db = await getDb();
+      await discardFailedOperation(db, item.id);
+      if (item.type === 'house') {
+        router.push({ pathname: '/houses/[id]/edit', params: { id: item.localId } });
+      } else if (item.type === 'organization') {
+        router.push({ pathname: '/organizations/[id]/edit', params: { id: item.localId } });
+      } else if (item.parentOrganizationLocalId) {
+        router.push({
+          pathname: '/organizations/[id]/edit',
+          params: { id: item.parentOrganizationLocalId, tab: 'employees' },
+        });
+      }
+    } catch (error) {
+      console.error('Error opening item for fix:', error);
+      Alert.alert('Ошибка', 'Не удалось открыть запись для исправления. Проверьте подключение к интернету.');
+    } finally {
+      setProcessingId(null);
     }
   };
 
@@ -71,32 +88,51 @@ const SyncIssuesScreen = () => {
           data={items}
           keyExtractor={(item) => String(item.id)}
           contentContainerStyle={styles.listContent}
-          renderItem={({ item }) => (
-            <View style={styles.card}>
-              <GeistText weight={600} style={styles.cardTitle}>
-                {ENTITY_LABELS[item.type] ?? item.type}: {item.label}
-              </GeistText>
-              {item.lastError && (
-                <GeistText weight={400} style={styles.cardError}>
-                  {item.lastError}
+          renderItem={({ item }) => {
+            const isProcessing = processingId === item.id;
+            return (
+              <View style={styles.card}>
+                <GeistText weight={600} style={styles.cardTitle}>
+                  {ENTITY_LABELS[item.type] ?? item.type}: {item.label}
                 </GeistText>
-              )}
-              <View style={styles.actions}>
-                <TouchableOpacity style={styles.discardButton} onPress={() => handleDiscard(item)}>
-                  <GeistText weight={600} style={styles.discardButtonText}>
-                    Отклонить
+                {item.lastError && (
+                  <GeistText weight={400} style={styles.cardError}>
+                    {item.lastError}
                   </GeistText>
-                </TouchableOpacity>
-                {canOpenAndFix(item) && (
-                  <TouchableOpacity style={styles.fixButton} onPress={() => handleOpenAndFix(item)}>
-                    <GeistText weight={600} style={styles.fixButtonText}>
-                      Открыть и исправить
-                    </GeistText>
-                  </TouchableOpacity>
                 )}
+                <View style={styles.actions}>
+                  <TouchableOpacity
+                    style={[styles.discardButton, isProcessing && styles.buttonDisabled]}
+                    onPress={() => handleDiscard(item)}
+                    disabled={isProcessing}
+                  >
+                    {isProcessing ? (
+                      <ActivityIndicator size="small" color="#52525B" />
+                    ) : (
+                      <GeistText weight={600} style={styles.discardButtonText}>
+                        Отклонить
+                      </GeistText>
+                    )}
+                  </TouchableOpacity>
+                  {canOpenAndFix(item) && (
+                    <TouchableOpacity
+                      style={[styles.fixButton, isProcessing && styles.buttonDisabled]}
+                      onPress={() => handleOpenAndFix(item)}
+                      disabled={isProcessing}
+                    >
+                      {isProcessing ? (
+                        <ActivityIndicator size="small" color="#FFFFFF" />
+                      ) : (
+                        <GeistText weight={600} style={styles.fixButtonText}>
+                          Открыть и исправить
+                        </GeistText>
+                      )}
+                    </TouchableOpacity>
+                  )}
+                </View>
               </View>
-            </View>
-          )}
+            );
+          }}
         />
       )}
     </View>
@@ -171,6 +207,9 @@ const styles = StyleSheet.create({
   fixButtonText: {
     fontSize: 14,
     color: '#FFFFFF',
+  },
+  buttonDisabled: {
+    opacity: 0.6,
   },
 });
 
