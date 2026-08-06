@@ -16,6 +16,9 @@ function createFakeHousesRepository(): HousesRepository & { upserted: HouseDetai
     async getAllSummaries() {
       return [];
     },
+    async getDirtyFlagsByServerId() {
+      return [];
+    },
     async getDetailByServerId() {
       return null;
     },

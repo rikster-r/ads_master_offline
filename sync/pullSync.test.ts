@@ -18,6 +18,9 @@ function createFakeHousesRepository(
     async getAllSummaries() {
       return localHouses;
     },
+    async getDirtyFlagsByServerId() {
+      return [];
+    },
     async getDetailByServerId() {
       return null;
     },
@@ -334,6 +337,9 @@ function createFakeHousesRepositoryWithSummaries(
     async getAllSummaries() {
       getAllSummariesCalls.push(getAllSummariesCalls.length + 1);
       return summaries;
+    },
+    async getDirtyFlagsByServerId() {
+      return [];
     },
     async getDetailByServerId() {
       return null;

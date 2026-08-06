@@ -27,6 +27,9 @@ function createFakeHousesRepository(): HousesRepository & { upserted: HouseDetai
     async getAllSummaries() {
       return [];
     },
+    async getDirtyFlagsByServerId() {
+      return [];
+    },
     async getDetailByServerId() {
       return null;
     },
@@ -275,6 +278,9 @@ describe('runInitialDownload', () => {
     const housesRepo: HousesRepository & { upserted: HouseDetailed[] } = {
       upserted: [],
       async getAllSummaries() {
+        return [];
+      },
+      async getDirtyFlagsByServerId() {
         return [];
       },
       async getDetailByServerId() {
