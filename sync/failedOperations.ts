@@ -69,14 +69,7 @@ export async function getFailedOperations(db: SqlExecutor): Promise<FailedOperat
     if (!resolved) continue; // entity join found nothing — drop (stale sibling, defensive)
 
     const affected = JSON.parse(row.affected_entities) as EntityRef[];
-    // Only entities OTHER than the primary count as "referenced" here: the
-    // primary is what this op is pushing (its own sync state isn't a
-    // prerequisite for itself), so self-matching entries — which
-    // affected_entities may legitimately include alongside true siblings,
-    // see e.g. the composite house+organization op case — are excluded.
-    const refs = getReferencedRefs(row, affected, true).filter(
-      (ref) => !(ref.type === row.primary_entity_type && ref.localId === row.primary_entity_local_id),
-    );
+    const refs = getReferencedRefs(row, affected, true);
     let allReferencedResolved = true;
     for (const ref of refs) {
       const serverId = await resolveEntityServerId(db, ref.type, ref.localId);

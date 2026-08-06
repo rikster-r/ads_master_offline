@@ -28,9 +28,10 @@ describe('getFailedOperations', () => {
         },
       ]),
       getFirstAsync: jest.fn(async (sql: string) => {
+        if (sql.includes('SELECT server_id FROM')) return { server_id: 10 }; // resolvable
         if (sql.includes('FROM houses'))
           return { full_address: 'ул. Ленина, 5', city: 'Москва', street: '', number: '' };
-        return { server_id: 10 }; // resolvable
+        return null;
       }),
     });
 
@@ -65,9 +66,10 @@ describe('getFailedOperations', () => {
         },
       ]),
       getFirstAsync: jest.fn(async (sql: string) => {
+        if (sql.includes('SELECT server_id FROM')) return { server_id: 10 };
         if (sql.includes('FROM houses'))
           return { full_address: '', city: 'Москва', street: 'ул. Ленина', number: '5' };
-        return { server_id: 10 };
+        return null;
       }),
     });
 
@@ -91,8 +93,9 @@ describe('getFailedOperations', () => {
         },
       ]),
       getFirstAsync: jest.fn(async (sql: string) => {
+        if (sql.includes('SELECT server_id FROM')) return { server_id: 10 };
         if (sql.includes('FROM organizations')) return { name: 'ООО Ромашка' };
-        return { server_id: 10 };
+        return null;
       }),
     });
 
@@ -117,9 +120,10 @@ describe('getFailedOperations', () => {
         },
       ]),
       getFirstAsync: jest.fn(async (sql: string) => {
+        if (sql.includes('SELECT server_id FROM')) return { server_id: 10 };
         if (sql.includes('FROM employees'))
           return { full_name: 'Иванов И.И.', organization_local_id: 'org-1' };
-        return { server_id: 10 };
+        return null;
       }),
     });
 
@@ -168,11 +172,38 @@ describe('getFailedOperations', () => {
           ]),
         },
       ]),
-      getFirstAsync: jest.fn(async (sql: string, params: unknown[]) => {
+      getFirstAsync: jest.fn(async (sql: string) => {
+        if (sql.includes('SELECT server_id FROM organizations')) return { server_id: null };
+        if (sql.includes('SELECT server_id FROM houses')) return { server_id: 10 };
         if (sql.includes('FROM houses'))
           return { full_address: 'addr', city: '', street: '', number: '' };
-        if (sql.includes('server_id') && sql.includes('organizations')) return { server_id: null };
-        if (sql.includes('server_id') && sql.includes('houses')) return { server_id: 10 };
+        return null;
+      }),
+    });
+
+    const result = await getFailedOperations(db);
+
+    expect(result[0].allReferencedResolved).toBe(false);
+  });
+
+  it('sets allReferencedResolved to false when the primary entity itself has no server_id (blocked by its own unresolved create)', async () => {
+    const db = createFakeDb({
+      getAllAsync: jest.fn().mockResolvedValue([
+        {
+          id: 3,
+          method: 'PUT',
+          primary_entity_type: 'house',
+          primary_entity_local_id: 'h-1',
+          last_error: null,
+          endpoint_template: '/houses/h-1/info',
+          body_json: '{}',
+          affected_entities: JSON.stringify([{ type: 'house', localId: 'h-1' }]),
+        },
+      ]),
+      getFirstAsync: jest.fn(async (sql: string) => {
+        if (sql.includes('SELECT server_id FROM houses')) return { server_id: null }; // primary's own create never synced
+        if (sql.includes('FROM houses'))
+          return { full_address: 'addr', city: '', street: '', number: '' };
         return null;
       }),
     });
