@@ -3,6 +3,7 @@ import HouseCard from '@/components/houses/HouseCard';
 import { PageHeader } from '@/components/PageHeader';
 import { useHousesList } from '@/hooks/useHousesList';
 import { useAddressTypes } from '@/hooks/useAddressTypes';
+import { useOrganizations } from '@/hooks/useOrganizations';
 import { sortHouses } from '@/lib/houses';
 import { Ionicons } from '@expo/vector-icons';
 import { LegendList } from '@legendapp/list/react-native';
@@ -53,6 +54,15 @@ const HousesPage = () => {
     refresh,
   } = useHousesList();
   const { addressTypeMap } = useAddressTypes();
+  const { organizations } = useOrganizations();
+
+  const organizationNameMap = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const organization of organizations ?? []) {
+      map.set(organization.id, organization.name);
+    }
+    return map;
+  }, [organizations]);
 
   const handleRefresh = useCallback(async () => {
     setIsRefreshing(true);
@@ -91,10 +101,15 @@ const HousesPage = () => {
       <HouseCard
         item={item}
         addressTypeName={addressTypeMap.get(item.address_type_id)}
+        organizationName={
+          item.organization_id != null
+            ? organizationNameMap.get(item.organization_id)
+            : null
+        }
         onPress={() => handleHousePress(item.local_id)}
       />
     ),
-    [addressTypeMap, handleHousePress],
+    [addressTypeMap, organizationNameMap, handleHousePress],
   );
 
   if (isLoading) {

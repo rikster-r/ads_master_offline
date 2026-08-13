@@ -153,7 +153,7 @@ export const EditOrgHouses = () => {
                 </View>
                 {house.commercial && (
                   <View style={styles.commercialBadge}>
-                    <GeistText weight={500} style={styles.commercialText}>
+                    <GeistText weight={600} style={styles.commercialText}>
                       Нежилое
                     </GeistText>
                   </View>
@@ -304,17 +304,15 @@ const styles = StyleSheet.create({
     color: '#71717A',
   },
   commercialBadge: {
-    backgroundColor: '#FEF3C7',
+    backgroundColor: '#FF9500',
     paddingHorizontal: 8,
     paddingVertical: 2,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#FDE68A',
+    borderRadius: 6,
     marginRight: 8,
   },
   commercialText: {
     fontSize: 11,
-    color: '#92400E',
+    color: '#FFFFFF',
   },
   actionButtons: {
     flexDirection: 'row',

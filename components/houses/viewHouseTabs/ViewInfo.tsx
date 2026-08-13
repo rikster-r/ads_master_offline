@@ -86,7 +86,7 @@ const ViewHouseInfo = () => {
           </View>
           {house.commercial && (
             <View style={styles.commercialBadge}>
-              <GeistText weight={500} style={styles.commercialText}>
+              <GeistText weight={600} style={styles.commercialText}>
                 Нежилое
               </GeistText>
             </View>
@@ -311,7 +311,7 @@ const ViewHouseInfo = () => {
               <View style={styles.infoLeft}>
                 <Ionicons name="git-branch-outline" size={18} color="#52525B" />
                 <GeistText weight={400} style={styles.infoLabel}>
-                  Филиал
+                  Договор с
                 </GeistText>
               </View>
               <GeistText weight={600} style={styles.infoValue}>
@@ -458,16 +458,14 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   commercialBadge: {
-    backgroundColor: '#FEF3C7',
+    backgroundColor: '#FF9500',
     paddingHorizontal: 10,
     paddingVertical: 4,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#FDE68A',
+    borderRadius: 6,
   },
   commercialText: {
     fontSize: 13,
-    color: '#92400E',
+    color: '#FFFFFF',
   },
   divider: {
     height: 1,

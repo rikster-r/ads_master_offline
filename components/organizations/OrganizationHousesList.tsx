@@ -39,7 +39,7 @@ const HousesList: React.FC<HousesListProps> = ({ houses }) => {
 
               {house.commercial && (
                 <View style={styles.commercialBadgeSmall}>
-                  <GeistText weight={500} style={styles.commercialTextSmall}>
+                  <GeistText weight={600} style={styles.commercialTextSmall}>
                     Нежилое
                   </GeistText>
                 </View>
@@ -90,16 +90,14 @@ const styles = StyleSheet.create({
     color: '#71717A',
   },
   commercialBadgeSmall: {
-    backgroundColor: '#FEF3C7',
+    backgroundColor: '#FF9500',
     paddingHorizontal: 8,
     paddingVertical: 2,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#FDE68A',
+    borderRadius: 6,
   },
   commercialTextSmall: {
     fontSize: 11,
-    color: '#92400E',
+    color: '#FFFFFF',
   },
 });
 

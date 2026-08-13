@@ -121,7 +121,7 @@ const ViewOrgInfo = () => {
             <View style={styles.infoLeft}>
               <Ionicons name="git-branch-outline" size={18} color="#52525B" />
               <GeistText weight={400} style={styles.infoLabel}>
-                Название филиала
+                Договор с
               </GeistText>
             </View>
             <GeistText weight={600} style={styles.infoValue}>

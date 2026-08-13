@@ -8,6 +8,7 @@ type HouseCardProps = {
   onPress?: () => void;
   hideStatsGrid?: boolean;
   addressTypeName?: string | null;
+  organizationName?: string | null;
 };
 
 const HouseCard: React.FC<HouseCardProps> = React.memo(function HouseCard({
@@ -15,6 +16,7 @@ const HouseCard: React.FC<HouseCardProps> = React.memo(function HouseCard({
   onPress,
   hideStatsGrid,
   addressTypeName,
+  organizationName,
 }) {
   return (
     <TouchableOpacity
@@ -38,10 +40,24 @@ const HouseCard: React.FC<HouseCardProps> = React.memo(function HouseCard({
             <GeistText weight={400} style={styles.cityText}>
               {item.city}
             </GeistText>
-            {item.commercial && addressTypeName && (
-              <GeistText weight={400} style={styles.addressTypeText}>
-                {addressTypeName}
-              </GeistText>
+            {((item.commercial && addressTypeName) || organizationName) && (
+              <View style={styles.metaRow}>
+                {item.commercial && addressTypeName && (
+                  <GeistText weight={400} style={styles.addressTypeText}>
+                    {addressTypeName}
+                  </GeistText>
+                )}
+                {item.commercial && addressTypeName && organizationName && (
+                  <GeistText weight={400} style={styles.metaDivider}>
+                    ·
+                  </GeistText>
+                )}
+                {organizationName && (
+                  <GeistText weight={400} style={styles.organizationText}>
+                    {organizationName}
+                  </GeistText>
+                )}
+              </View>
             )}
           </View>
         </View>
@@ -171,10 +187,23 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#8E8E93',
   },
+  metaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 4,
+  },
   addressTypeText: {
     fontSize: 13,
     color: '#71717A',
-    marginTop: 2,
+  },
+  metaDivider: {
+    fontSize: 13,
+    color: '#D4D4D8',
+  },
+  organizationText: {
+    fontSize: 13,
+    color: '#71717A',
   },
   commercialBadge: {
     backgroundColor: '#FF9500',

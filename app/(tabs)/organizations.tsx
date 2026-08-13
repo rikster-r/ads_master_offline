@@ -93,7 +93,7 @@ const OrganizationsPage = () => {
           />
           <TextInput
             style={styles.searchInput}
-            placeholder="Поиск по адресу..."
+            placeholder="Поиск по названию"
             value={searchQuery}
             onChangeText={setSearchQuery}
             placeholderTextColor="#A1A1AA"
