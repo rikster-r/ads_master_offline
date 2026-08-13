@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { getDb } from '@/db/client';
 import { createHousesRepository } from '@/db/repositories/housesRepository';
 import { sortHouses, isHouseTariffActive } from '@/lib/houses';
@@ -6,7 +6,12 @@ import { useLocalQuery } from './useLocalQuery';
 
 const ITEMS_PER_PAGE = 15;
 
-export function useHousesList() {
+const matchesQuery = (house: House, query: string) =>
+  (house.full_address?.toLowerCase().includes(query) ?? false) ||
+  (house.street?.toLowerCase().includes(query) ?? false) ||
+  (house.number?.toLowerCase().includes(query) ?? false);
+
+export function useHousesList(searchQuery: string = '') {
   const [pageCount, setPageCount] = useState(1);
   const [showAll, setShowAll] = useState(false);
 
@@ -29,12 +34,30 @@ export function useHousesList() {
     [allHouses, showAll],
   );
 
-  const total = filteredByActivity.length;
+  const trimmedQuery = searchQuery.trim().toLowerCase();
+
+  const filteredBySearch = useMemo(
+    () =>
+      trimmedQuery
+        ? filteredByActivity.filter((h) => matchesQuery(h, trimmedQuery))
+        : filteredByActivity,
+    [filteredByActivity, trimmedQuery],
+  );
+
+  // Search/activity-toggle changes define a new result set, so pagination
+  // must restart from page 1 — otherwise a page count built up while
+  // scrolling the unfiltered list would let stale results leak into (or
+  // hide part of) the freshly filtered set on the same render.
+  useEffect(() => {
+    setPageCount(1);
+  }, [trimmedQuery, showAll]);
+
+  const total = filteredBySearch.length;
   const visibleCount = pageCount * ITEMS_PER_PAGE;
 
   const houses = useMemo(
-    () => filteredByActivity.slice(0, visibleCount),
-    [filteredByActivity, visibleCount],
+    () => filteredBySearch.slice(0, visibleCount),
+    [filteredBySearch, visibleCount],
   );
 
   const hasMore = visibleCount < total;

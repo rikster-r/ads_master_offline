@@ -4,7 +4,6 @@ import { PageHeader } from '@/components/PageHeader';
 import { useHousesList } from '@/hooks/useHousesList';
 import { useAddressTypes } from '@/hooks/useAddressTypes';
 import { useOrganizations } from '@/hooks/useOrganizations';
-import { sortHouses } from '@/lib/houses';
 import { Ionicons } from '@expo/vector-icons';
 import { LegendList } from '@legendapp/list/react-native';
 import { useRouter } from 'expo-router';
@@ -52,7 +51,7 @@ const HousesPage = () => {
     error,
     fetchNextPage,
     refresh,
-  } = useHousesList();
+  } = useHousesList(searchQuery);
   const { addressTypeMap } = useAddressTypes();
   const { organizations } = useOrganizations();
 
@@ -69,18 +68,6 @@ const HousesPage = () => {
     await refresh();
     setIsRefreshing(false);
   }, [refresh]);
-
-  const filteredHouses = useMemo(() => {
-    const sorted = sortHouses(houses);
-    if (!searchQuery.trim()) return sorted;
-    const query = searchQuery.toLowerCase().trim();
-    return sorted.filter(
-      (h) =>
-        (h.full_address?.toLowerCase().includes(query) ?? false) ||
-        (h.street?.toLowerCase().includes(query) ?? false) ||
-        (h.number?.toLowerCase().includes(query) ?? false),
-    );
-  }, [searchQuery, houses]);
 
   const handleCreateRedirect = useCallback(() => {
     router.push('/houses/create');
@@ -147,7 +134,7 @@ const HousesPage = () => {
       {/* Header */}
       <PageHeader
         title="Дома"
-        subtitle={`${filteredHouses.length} из ${total} · ${showAll ? 'все' : 'активные'}`}
+        subtitle={`${total} · ${showAll ? 'все' : 'активные'}`}
         rightAccessory={
           <ActiveOnlySwitch value={showAll} onValueChange={setShowAll} />
         }
@@ -190,7 +177,7 @@ const HousesPage = () => {
 
       {/* Houses List */}
       <LegendList
-        data={filteredHouses}
+        data={houses}
         keyExtractor={(item) => item.local_id}
         renderItem={renderHouseItem}
         contentContainerStyle={styles.listContent}
