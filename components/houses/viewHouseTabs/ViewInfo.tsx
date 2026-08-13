@@ -2,7 +2,7 @@ import { GeistText } from '@/components/GeistText';
 import { useUser } from '@/context/currentUser';
 import { useHouseDetails } from '@/hooks/useHouseDetails';
 import { isAdmin, isViewer } from '@/lib/roles';
-import { splitDatetime } from '@/utils/dates';
+import { isMaintenanceEndOpenEnded, splitDatetime } from '@/utils/dates';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams } from 'expo-router';
 import React from 'react';
@@ -337,10 +337,17 @@ const ViewHouseInfo = () => {
                 С{' '}
                 {splitDatetime(house.house_tariff.date_maintenance_from).date}
               </GeistText>
-              <GeistText weight={600} style={styles.infoValue}>
-                По{' '}
-                {splitDatetime(house.house_tariff.date_maintenance_to).date}
-              </GeistText>
+              {!isMaintenanceEndOpenEnded(
+                house.house_tariff.date_maintenance_to
+              ) && (
+                <GeistText weight={600} style={styles.infoValue}>
+                  По{' '}
+                  {
+                    splitDatetime(house.house_tariff.date_maintenance_to)
+                      .date
+                  }
+                </GeistText>
+              )}
             </View>
           </View>
         </View>

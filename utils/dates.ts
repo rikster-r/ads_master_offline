@@ -42,6 +42,18 @@ export function formatDateFromAPI(date: string | null) {
   return `${day}.${month}.${year}`;
 }
 
+export function isMaintenanceEndOpenEnded(dateTo: string) {
+  const date = parseDateTime(dateTo);
+  if (!date) return false;
+
+  const now = new Date();
+  return (
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate()
+  );
+}
+
 export function formatISODateForDisplay(date: string | null) {
   if (!date) return '';
   return new Date(date).toLocaleDateString('ru-RU', {
