@@ -31,6 +31,52 @@ describe('createHousesRepository', () => {
     );
   });
 
+  it('getAllSummaries also joins house_tariffs and includes date_maintenance_to on each summary', async () => {
+    const db = createMockDb();
+    db.getAllAsync.mockResolvedValue([
+      {
+        local_id: 'srv:100',
+        server_id: 100,
+        city: 'Москва',
+        street: 'ул. Ленина',
+        number: '5',
+        full_address: 'г. Москва, ул. Ленина, д. 5',
+        region: null,
+        area: null,
+        complex: null,
+        frame: null,
+        building: null,
+        count_entrance: null,
+        count_floor: null,
+        count_apartment: null,
+        square: null,
+        intercom_code: null,
+        key_location: null,
+        maintenance_from: '08:00',
+        maintenance_to: '17:00',
+        lat: '55.75',
+        long: '37.61',
+        organization_server_id: null,
+        address_type_id: 2,
+        commercial: 0,
+        note: null,
+        created_at: null,
+        server_updated_at: null,
+        deleted_at: null,
+        date_maintenance_to: '31.12.2026 23:59',
+      },
+    ]);
+    const repo = createHousesRepository(db);
+
+    const [summary] = await repo.getAllSummaries();
+
+    expect(db.getAllAsync).toHaveBeenCalledWith(
+      expect.stringContaining('LEFT JOIN house_tariffs'),
+      [],
+    );
+    expect(summary.date_maintenance_to).toBe('31.12.2026 23:59');
+  });
+
   it('getDetailByServerId returns null when the house does not exist', async () => {
     const db = createMockDb();
     db.getFirstAsync.mockResolvedValue(null);
@@ -165,7 +211,10 @@ describe('createHousesRepository', () => {
 
     await repo.getDetailByServerId(100);
 
-    const tariffCall = db.getFirstAsync.mock.calls.find(([sql]) => sql.includes('house_tariffs'));
+    // 'FROM house_tariffs', not just 'house_tariffs' — LIST_SELECT's own
+    // query now also joins house_tariffs (for the list "active" filter),
+    // so a looser match would wrongly grab that call instead.
+    const tariffCall = db.getFirstAsync.mock.calls.find(([sql]) => sql.includes('FROM house_tariffs'));
     expect(tariffCall![1]).toEqual(['local-uuid-999']);
   });
 

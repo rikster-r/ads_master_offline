@@ -1,13 +1,14 @@
 import { useMemo, useState } from 'react';
 import { getDb } from '@/db/client';
 import { createHousesRepository } from '@/db/repositories/housesRepository';
-import { sortHouses } from '@/lib/houses';
+import { sortHouses, isHouseTariffActive } from '@/lib/houses';
 import { useLocalQuery } from './useLocalQuery';
 
 const ITEMS_PER_PAGE = 15;
 
 export function useHousesList() {
   const [pageCount, setPageCount] = useState(1);
+  const [showAll, setShowAll] = useState(false);
 
   const {
     data: allHouses,
@@ -20,12 +21,20 @@ export function useHousesList() {
     return sortHouses(await repo.getAllSummaries());
   }, []);
 
-  const total = allHouses?.length ?? 0;
+  const filteredByActivity = useMemo(
+    () =>
+      showAll
+        ? (allHouses ?? [])
+        : (allHouses ?? []).filter((h) => isHouseTariffActive(h.date_maintenance_to)),
+    [allHouses, showAll],
+  );
+
+  const total = filteredByActivity.length;
   const visibleCount = pageCount * ITEMS_PER_PAGE;
 
   const houses = useMemo(
-    () => (allHouses ?? []).slice(0, visibleCount),
-    [allHouses, visibleCount],
+    () => filteredByActivity.slice(0, visibleCount),
+    [filteredByActivity, visibleCount],
   );
 
   const hasMore = visibleCount < total;
@@ -41,6 +50,8 @@ export function useHousesList() {
   return {
     houses,
     total,
+    showAll,
+    setShowAll,
     pagination: {
       currentPage: pageCount,
       itemsPerPage: ITEMS_PER_PAGE,

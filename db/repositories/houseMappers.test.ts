@@ -1,6 +1,7 @@
 // db/repositories/houseMappers.test.ts
 import {
   mapHouseListRow,
+  mapHouseSummaryRow,
   mapHouseDetailRow,
   houseDetailToRow,
   type HouseListRow,
@@ -37,6 +38,7 @@ const baseListRow: HouseListRow = {
   created_at: '2026-01-01T00:00:00Z',
   server_updated_at: '2026-01-02T00:00:00Z',
   deleted_at: null,
+  date_maintenance_to: '31.12.2026 23:59',
 };
 
 describe('mapHouseListRow', () => {
@@ -84,6 +86,19 @@ describe('mapHouseListRow', () => {
   it('maps a null organization join to organization_id: null', () => {
     const house = mapHouseListRow({ ...baseListRow, organization_server_id: null });
     expect(house.organization_id).toBeNull();
+  });
+});
+
+describe('mapHouseSummaryRow', () => {
+  it('includes date_maintenance_to from the house_tariffs join on top of the base House fields', () => {
+    const summary = mapHouseSummaryRow(baseListRow);
+    expect(summary.date_maintenance_to).toBe('31.12.2026 23:59');
+    expect(summary.id).toBe(100);
+  });
+
+  it('maps a missing tariff join to date_maintenance_to: null', () => {
+    const summary = mapHouseSummaryRow({ ...baseListRow, date_maintenance_to: null });
+    expect(summary.date_maintenance_to).toBeNull();
   });
 });
 

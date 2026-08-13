@@ -5,6 +5,29 @@ export const parseDateTime = (dateTimeString: string) => {
   return new Date(`${year}-${month}-${day}T${timePart}:00`);
 };
 
+const MOSCOW_UTC_OFFSET_HOURS = 3;
+
+/**
+ * Parses a "DD.MM.YYYY HH:mm" string as Moscow time (UTC+3, no DST),
+ * which is the timezone the backend emits these naive strings in —
+ * unlike parseDateTime, this is correct regardless of device timezone.
+ */
+export function parseMoscowDateTime(dateTimeString: string): Date | null {
+  if (!dateTimeString) return null;
+  const [datePart, timePart] = dateTimeString.split(' ');
+  const [day, month, year] = datePart.split('.');
+  const [hours, minutes] = timePart.split(':');
+  return new Date(
+    Date.UTC(
+      Number(year),
+      Number(month) - 1,
+      Number(day),
+      Number(hours) - MOSCOW_UTC_OFFSET_HOURS,
+      Number(minutes),
+    ),
+  );
+}
+
 export const formatDateTime = (dateTimeString: string) => {
   const date = parseDateTime(dateTimeString);
   if (!date) return { date: '', time: '' };

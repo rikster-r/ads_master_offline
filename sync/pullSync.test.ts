@@ -7,7 +7,7 @@ import type { SqlExecutor, SqlRunResult, EntityRef, LookupRepository } from '@/d
 
 jest.mock('./fileCache', () => ({ cleanupStaleFiles: jest.fn() }));
 
-type LocalHouse = House & { local_id: string };
+type LocalHouse = House & { local_id: string; date_maintenance_to?: string | null };
 
 function createFakeHousesRepository(
   localHouses: LocalHouse[],
@@ -16,7 +16,7 @@ function createFakeHousesRepository(
     upserted: [],
     removed: [],
     async getAllSummaries() {
-      return localHouses;
+      return localHouses.map((h) => ({ ...h, date_maintenance_to: h.date_maintenance_to ?? null }));
     },
     async getDirtyFlagsByServerId() {
       return [];
@@ -371,7 +371,7 @@ describe('pullHouses', () => {
   });
 });
 
-type LocalHouseSummary = House & { local_id: string };
+type LocalHouseSummary = House & { local_id: string; date_maintenance_to?: string | null };
 
 function createFakeHousesRepositoryWithSummaries(
   summaries: LocalHouseSummary[],
@@ -381,7 +381,7 @@ function createFakeHousesRepositoryWithSummaries(
     getAllSummariesCalls,
     async getAllSummaries() {
       getAllSummariesCalls.push(getAllSummariesCalls.length + 1);
-      return summaries;
+      return summaries.map((h) => ({ ...h, date_maintenance_to: h.date_maintenance_to ?? null }));
     },
     async getDirtyFlagsByServerId() {
       return [];
@@ -1085,7 +1085,9 @@ describe('pullSync', () => {
     let getAllSummariesCallCount = 0;
     housesRepo.getAllSummaries = async () => {
       getAllSummariesCallCount++;
-      if (getAllSummariesCallCount === 1) return localHouses;
+      if (getAllSummariesCallCount === 1) {
+        return localHouses.map((h) => ({ ...h, date_maintenance_to: h.date_maintenance_to ?? null }));
+      }
       return [
         {
           id: 5,
@@ -1093,7 +1095,8 @@ describe('pullSync', () => {
           full_address: 'ул. Тестовая, 5',
           city: 'Город',
           local_id: 'srv:5',
-        } as LocalHouse,
+          date_maintenance_to: null,
+        } as LocalHouse & { date_maintenance_to: string | null },
       ];
     };
     const syncMetaRepository = createFakeSyncMetaRepository(() => callOrder.push('syncMeta'));

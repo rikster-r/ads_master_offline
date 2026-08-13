@@ -1,5 +1,5 @@
 // lib/houses.test.ts
-import { sortHouses, buildFullAddress } from './houses';
+import { sortHouses, buildFullAddress, isHouseTariffActive } from './houses';
 
 const sampleHouse: House = {
   id: 1,
@@ -75,5 +75,34 @@ describe('buildFullAddress', () => {
       building: '',
     });
     expect(result).toBeNull();
+  });
+});
+
+describe('isHouseTariffActive', () => {
+  beforeEach(() => {
+    // Fixed "now": 2026-08-13T12:00:00Z = 15:00 Moscow time.
+    jest.useFakeTimers().setSystemTime(new Date('2026-08-13T12:00:00Z'));
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('returns false when there is no tariff end date', () => {
+    expect(isHouseTariffActive(null)).toBe(false);
+  });
+
+  it('returns true when the end date is in the future', () => {
+    expect(isHouseTariffActive('14.08.2026 08:39')).toBe(true);
+  });
+
+  it('returns false when the end date is in the past', () => {
+    expect(isHouseTariffActive('01.01.2026 00:00')).toBe(false);
+  });
+
+  it('returns true when the end date is earlier today (Moscow time), even though that clock time has already passed', () => {
+    // 05:39 UTC / 08:39 Moscow — already passed relative to the fake 15:00 Moscow "now",
+    // but still today, so this counts as an open-ended/just-created contract, not expired.
+    expect(isHouseTariffActive('13.08.2026 08:39')).toBe(true);
   });
 });

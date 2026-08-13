@@ -2,6 +2,7 @@ import type { SqlExecutor } from './types';
 import { cleanupStaleFiles } from '@/sync/fileCache';
 import {
   mapHouseListRow,
+  mapHouseSummaryRow,
   mapHouseDetailRow,
   houseDetailToRow,
   type HouseListRow,
@@ -12,9 +13,10 @@ import {
 } from './houseMappers';
 
 const LIST_SELECT = `
-  SELECT houses.*, organizations.server_id AS organization_server_id
+  SELECT houses.*, organizations.server_id AS organization_server_id, house_tariffs.date_maintenance_to AS date_maintenance_to
   FROM houses
   LEFT JOIN organizations ON organizations.local_id = houses.organization_local_id
+  LEFT JOIN house_tariffs ON house_tariffs.house_local_id = houses.local_id
 `;
 
 // Transaction-agnostic by design — the future local-delete path
@@ -43,7 +45,7 @@ export async function removeHouseCascade(db: SqlExecutor, houseLocalId: string):
 }
 
 export interface HousesRepository {
-  getAllSummaries(): Promise<(House & { local_id: string })[]>;
+  getAllSummaries(): Promise<(House & { local_id: string; date_maintenance_to: string | null })[]>;
   // Sync-internal helper (Pull's dirty-overwrite protection, see
   // pullSync.ts's pullHouses) — deliberately NOT routed through
   // mapHouseListRow like getAllSummaries, since `dirty` is sync bookkeeping
@@ -55,10 +57,12 @@ export interface HousesRepository {
   getDetailByLocalId(
     localId: string,
   ): Promise<(HouseDetailed & { local_id: string; organization_local_id: string | null }) | null>;
-  getSummariesByOrganizationServerId(organizationServerId: number): Promise<House[]>;
+  getSummariesByOrganizationServerId(
+    organizationServerId: number,
+  ): Promise<(House & { date_maintenance_to: string | null })[]>;
   getSummariesByOrganizationLocalId(
     organizationLocalId: string,
-  ): Promise<(House & { local_id: string })[]>;
+  ): Promise<(House & { local_id: string; date_maintenance_to: string | null })[]>;
   upsertFromServer(house: HouseDetailed): Promise<string[]>; // returns stale local_paths to clean up (see sync/fileCache.ts's cleanupStaleFiles)
   removeByServerId(serverId: number): Promise<void>;
   setFileLocalPath(fileServerId: number, localPath: string): Promise<void>;
@@ -105,7 +109,7 @@ export function createHousesRepository(db: SqlExecutor): HousesRepository {
   return {
     async getAllSummaries() {
       const rows = await db.getAllAsync<HouseListRow>(`${LIST_SELECT};`, []);
-      return rows.map(mapHouseListRow);
+      return rows.map(mapHouseSummaryRow);
     },
 
     async getDirtyFlagsByServerId() {
@@ -120,7 +124,7 @@ export function createHousesRepository(db: SqlExecutor): HousesRepository {
         `${LIST_SELECT} WHERE organizations.server_id = ?;`,
         [organizationServerId],
       );
-      return rows.map(mapHouseListRow);
+      return rows.map(mapHouseSummaryRow);
     },
 
     async getDetailByServerId(serverId: number) {
@@ -146,7 +150,7 @@ export function createHousesRepository(db: SqlExecutor): HousesRepository {
         `${LIST_SELECT} WHERE houses.organization_local_id = ?;`,
         [organizationLocalId],
       );
-      return rows.map(mapHouseListRow);
+      return rows.map(mapHouseSummaryRow);
     },
 
     async upsertFromServer(house: HouseDetailed) {

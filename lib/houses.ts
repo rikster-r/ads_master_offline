@@ -1,4 +1,26 @@
+import { parseMoscowDateTime } from '@/utils/dates';
+
 const ruCollator = new Intl.Collator('ru', { sensitivity: 'base' });
+
+const MOSCOW_UTC_OFFSET_MS = 3 * 60 * 60 * 1000;
+
+function moscowCalendarDay(date: Date) {
+  const moscow = new Date(date.getTime() + MOSCOW_UTC_OFFSET_MS);
+  return `${moscow.getUTCFullYear()}-${moscow.getUTCMonth()}-${moscow.getUTCDate()}`;
+}
+
+// A house's maintenance contract counts as active if its end date hasn't
+// passed yet — except the backend also emits date_maintenance_from ===
+// date_maintenance_to === "today" for freshly-created/open-ended contracts,
+// which must still count as active even after that exact clock time has
+// passed today (mirrors utils/dates.ts's isMaintenanceEndOpenEnded, but
+// compared against the Moscow calendar day rather than the device's).
+export const isHouseTariffActive = (dateMaintenanceTo: string | null): boolean => {
+  const end = parseMoscowDateTime(dateMaintenanceTo ?? '');
+  if (!end) return false;
+  if (moscowCalendarDay(end) === moscowCalendarDay(new Date())) return true;
+  return end.getTime() >= Date.now();
+};
 
 const parseStreet = (street: string) => {
   const stripped = street.replace(/^(ул\.|пр\.|пер\.|пл\.|бул\.|ш\.|наб\.)\s*/i, '').trim();

@@ -10,7 +10,7 @@ export const routes = {
     public: '/login',
   },
   initial: {
-    fs: '/(tabs)/houses',
-    public: '/houses',
+    fs: '/(tabs)/organizations',
+    public: '/organizations',
   },
 } as const;

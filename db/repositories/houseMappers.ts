@@ -28,6 +28,7 @@ export interface HouseListRow {
   created_at: string | null;
   server_updated_at: string | null;
   deleted_at: string | null;
+  date_maintenance_to: string | null;
 }
 
 export interface HouseDetailRow extends HouseListRow {
@@ -102,6 +103,16 @@ export function mapHouseListRow(row: HouseListRow): House & { local_id: string }
     deleted_at: row.deleted_at,
     files: [],
   };
+}
+
+// List-only: adds the house_tariffs join's date_maintenance_to for the
+// houses-list "active" filter, without polluting the detail path's House
+// type (mapHouseDetailRow gets the canonical tariff data from its own
+// dedicated house_tariffs row fetch instead).
+export function mapHouseSummaryRow(
+  row: HouseListRow,
+): House & { local_id: string; date_maintenance_to: string | null } {
+  return { ...mapHouseListRow(row), date_maintenance_to: row.date_maintenance_to };
 }
 
 export function mapHouseDetailRow(

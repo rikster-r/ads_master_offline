@@ -4,18 +4,23 @@ import { Ionicons } from '@expo/vector-icons';
 import { GeistText } from '@/components/GeistText';
 import { UserPopover } from './UserPopover';
 import { useUser } from '@/context/currentUser';
-import { SyncStatusIndicator } from './SyncStatusIndicator';
 
 interface PageHeaderProps {
   title: string;
   subtitle?: string;
   showUserButton?: boolean;
+  // Rendered to the left of the profile button — e.g. houses.tsx's
+  // active-only filter switch. Sync status lives in a global FAB
+  // (app/(tabs)/_layout.tsx) instead of here, since PageHeader is shared
+  // by every tab screen.
+  rightAccessory?: React.ReactNode;
 }
 
 export const PageHeader: React.FC<PageHeaderProps> = ({
   title,
   subtitle,
   showUserButton = true,
+  rightAccessory,
 }) => {
   const { user, logout } = useUser();
   const [showUserPopover, setShowUserPopover] = React.useState(false);
@@ -41,7 +46,7 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
           </View>
 
           <View style={styles.headerActions}>
-            <SyncStatusIndicator />
+            {rightAccessory}
             {showUserButton && (
               <TouchableOpacity
                 style={styles.userButton}
