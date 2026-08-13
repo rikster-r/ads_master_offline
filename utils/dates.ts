@@ -55,6 +55,7 @@ export function splitDatetime(datetime: string) {
 }
 
 export function formatDateForAPI(date: string) {
+  if (!date) return '';
   const [day, month, year] = date.split('.');
   return `${year}-${month}-${day}`;
 }

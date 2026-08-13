@@ -183,8 +183,9 @@ const OrganizationEditScreen = ({ setHasUnsavedChanges }: Props) => {
           schedule_id: parseInt(formData.schedule_id),
           time_from: formData.time_from,
           time_end: formData.time_end,
-          start_cooperation: formatDateForAPI(formData.start_cooperation),
-          end_cooperation: formatDateForAPI(formData.end_cooperation),
+          start_cooperation:
+            formatDateForAPI(formData.start_cooperation) || null,
+          end_cooperation: formatDateForAPI(formData.end_cooperation) || null,
           branch_id: parseInt(formData.branch_id),
           note: formData.note || null,
         },
