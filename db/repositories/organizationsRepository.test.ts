@@ -15,22 +15,22 @@ function createMockDb(): jest.Mocked<SqlExecutor> {
 }
 
 describe('createOrganizationsRepository', () => {
-  it('getAllSummaries selects id, name and dirty from organizations', async () => {
+  it('getAllSummaries selects id, name, dirty and end_cooperation from organizations', async () => {
     const db = createMockDb();
     const repo = createOrganizationsRepository(db);
 
     await repo.getAllSummaries();
 
     expect(db.getAllAsync).toHaveBeenCalledWith(
-      'SELECT local_id, server_id, name, dirty FROM organizations;',
+      'SELECT local_id, server_id, name, dirty, end_cooperation FROM organizations;',
       [],
     );
   });
 
-  it('getAllSummaries includes local_id and the raw dirty flag per row', async () => {
+  it('getAllSummaries includes local_id, the raw dirty flag and end_cooperation per row', async () => {
     const db = createMockDb();
     db.getAllAsync.mockResolvedValue([
-      { local_id: 'local-1', server_id: 1, name: 'X', dirty: 1 },
+      { local_id: 'local-1', server_id: 1, name: 'X', dirty: 1, end_cooperation: '2026-08-12' },
     ]);
     const repo = createOrganizationsRepository(db);
 
@@ -38,6 +38,7 @@ describe('createOrganizationsRepository', () => {
 
     expect(result[0].local_id).toBe('local-1');
     expect(result[0].dirty).toBe(1);
+    expect(result[0].end_cooperation).toBe('2026-08-12');
   });
 
   it('getDetailByServerId returns null when missing', async () => {

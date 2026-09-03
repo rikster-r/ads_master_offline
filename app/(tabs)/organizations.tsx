@@ -1,7 +1,8 @@
+import { ActiveOnlySwitch } from '@/components/ActiveOnlySwitch';
 import OrganizationCard from '@/components/organizations/OrganizationCard';
 import { PageHeader } from '@/components/PageHeader';
 import { useHouses } from '@/hooks/useHouses';
-import { useOrganizations } from '@/hooks/useOrganizations';
+import { useOrganizationsList } from '@/hooks/useOrganizationsList';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import React, { useMemo, useState } from 'react';
@@ -17,7 +18,8 @@ import {
 
 const OrganizationsPage = () => {
   const router = useRouter();
-  const { organizations, error, isLoading, mutate } = useOrganizations();
+  const { organizations, error, isLoading, mutate, showAll, setShowAll } =
+    useOrganizationsList();
   const { houses } = useHouses();
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -32,8 +34,6 @@ const OrganizationsPage = () => {
   }, [houses]);
 
   const filteredOrganizations = useMemo(() => {
-    if (!organizations) return [];
-
     if (!searchQuery.trim()) return organizations;
 
     const query = searchQuery.toLowerCase().trim();
@@ -79,7 +79,10 @@ const OrganizationsPage = () => {
       {/* Header */}
       <PageHeader
         title="Организации"
-        subtitle={`${filteredOrganizations.length} из ${organizations?.length || 0}`}
+        subtitle={`Всего: ${filteredOrganizations.length}`}
+        rightAccessory={
+          <ActiveOnlySwitch value={showAll} onValueChange={setShowAll} />
+        }
       />
 
       {/* Search Bar */}

@@ -9,7 +9,9 @@ import {
 } from './organizationMappers';
 
 export interface OrganizationsRepository {
-  getAllSummaries(): Promise<(Organization & { local_id: string; dirty: number })[]>;
+  getAllSummaries(): Promise<
+    (Organization & { local_id: string; dirty: number; end_cooperation: string | null })[]
+  >;
   getDetailByServerId(serverId: number): Promise<(OrganizationDetailed & { local_id: string }) | null>;
   getDetailByLocalId(localId: string): Promise<(OrganizationDetailed & { local_id: string }) | null>;
   getLocalIdByServerId(serverId: number): Promise<string | null>;
@@ -85,12 +87,14 @@ export function createOrganizationsRepository(db: SqlExecutor): OrganizationsRep
         server_id: number;
         name: string;
         dirty: number;
-      }>('SELECT local_id, server_id, name, dirty FROM organizations;', []);
+        end_cooperation: string | null;
+      }>('SELECT local_id, server_id, name, dirty, end_cooperation FROM organizations;', []);
       return rows.map((r) => ({
         local_id: r.local_id,
         id: r.server_id,
         name: r.name,
         dirty: r.dirty,
+        end_cooperation: r.end_cooperation,
       }));
     },
 

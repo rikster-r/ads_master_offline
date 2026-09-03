@@ -577,7 +577,7 @@ function createFakeOrganizationsRepository(
     removed: [],
     replaceEmployeesCalls: [],
     async getAllSummaries() {
-      return localOrgs;
+      return localOrgs.map((org) => ({ end_cooperation: null, ...org }));
     },
     async getDetailByServerId() {
       return null;
