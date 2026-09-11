@@ -1,4 +1,5 @@
 import CreateEmployeeBottomSheet from '@/components/employees/CreateEmployeeBottomSheet';
+import EditEmployeeBottomSheet from '@/components/employees/EditEmployeeBottomSheet';
 import { GeistText } from '@/components/GeistText';
 import { useOrganizationDetails } from '@/hooks/useOrganizationDetails';
 import { Ionicons } from '@expo/vector-icons';
@@ -25,6 +26,12 @@ export const EditOrgEmployees = () => {
   const bottomSheetRef = useRef<BottomSheetModal>(
     null,
   ) as React.RefObject<BottomSheetModal>;
+  const editBottomSheetRef = useRef<BottomSheetModal>(
+    null,
+  ) as React.RefObject<BottomSheetModal>;
+  const [selectedEmployee, setSelectedEmployee] = useState<
+    (Employee & { local_id: string }) | null
+  >(null);
 
   const { confirmDelete } = useQueuedDelete({
     entityType: 'employee',
@@ -129,12 +136,17 @@ export const EditOrgEmployees = () => {
             Сотрудники ({filteredEmployees.length})
           </GeistText>
           {filteredEmployees.map((employee: Employee & { local_id: string }, index: number) => (
-            <View
+            <TouchableOpacity
               key={employee.local_id}
               style={[
                 styles.employeeCard,
                 index > 0 && styles.employeeCardWithBorder,
               ]}
+              onPress={() => {
+                setSelectedEmployee(employee);
+                editBottomSheetRef.current?.present();
+              }}
+              activeOpacity={0.7}
             >
               <View style={styles.employeeHeader}>
                 <View style={styles.employeeInfo}>
@@ -147,7 +159,10 @@ export const EditOrgEmployees = () => {
                 </View>
                 <TouchableOpacity
                   style={styles.iconButton}
-                  onPress={() => handleDelete(employee.local_id)}
+                  onPress={(e) => {
+                    e.stopPropagation();
+                    handleDelete(employee.local_id);
+                  }}
                   activeOpacity={0.7}
                 >
                   <Ionicons name="trash-outline" size={16} color="#FF3B30" />
@@ -156,7 +171,10 @@ export const EditOrgEmployees = () => {
               {employee.phone && (
                 <TouchableOpacity
                   style={styles.employeePhone}
-                  onPress={() => callPhone(employee.phone)}
+                  onPress={(e) => {
+                    e.stopPropagation();
+                    callPhone(employee.phone);
+                  }}
                 >
                   <Ionicons name="call-outline" size={16} color="#52525B" />
                   <GeistText weight={500} style={styles.employeePhoneText}>
@@ -169,7 +187,7 @@ export const EditOrgEmployees = () => {
                   {employee.note}
                 </GeistText>
               )}
-            </View>
+            </TouchableOpacity>
           ))}
         </View>
       ) : (
@@ -190,6 +208,16 @@ export const EditOrgEmployees = () => {
           bottomSheetRef={bottomSheetRef}
           mutate={mutateEmployees}
           onClose={() => bottomSheetRef.current?.dismiss()}
+        />
+      )}
+
+      {/* Edit employee */}
+      {editBottomSheetRef && (
+        <EditEmployeeBottomSheet
+          bottomSheetRef={editBottomSheetRef}
+          employee={selectedEmployee}
+          mutate={mutateEmployees}
+          onClose={() => editBottomSheetRef.current?.dismiss()}
         />
       )}
     </ScrollView>

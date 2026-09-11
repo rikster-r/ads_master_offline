@@ -1,5 +1,6 @@
 import React from 'react';
 import { StyleSheet, TouchableOpacity, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { GeistText } from '@/components/GeistText';
 import { UserPopover } from './UserPopover';
@@ -24,6 +25,7 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
 }) => {
   const { user, logout } = useUser();
   const [showUserPopover, setShowUserPopover] = React.useState(false);
+  const insets = useSafeAreaInsets();
 
   const handleLogout = async () => {
     setShowUserPopover(false);
@@ -32,7 +34,7 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
 
   return (
     <>
-      <View style={styles.header}>
+      <View style={[styles.header, { paddingTop: insets.top + 16 }]}>
         <View style={styles.headerContent}>
           <View>
             <GeistText weight={700} style={styles.mainTitle}>
@@ -78,7 +80,6 @@ const styles = StyleSheet.create({
   header: {
     backgroundColor: '#FFFFFF',
     paddingHorizontal: 24,
-    paddingTop: 48,
     paddingBottom: 16,
     borderBottomWidth: 1,
     borderBottomColor: '#EAECF0',

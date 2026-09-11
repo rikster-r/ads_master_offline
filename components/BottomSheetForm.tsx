@@ -4,7 +4,7 @@ import {
   BottomSheetBackdropProps,
   BottomSheetModal,
 } from '@gorhom/bottom-sheet';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect } from 'expo-router/react-navigation';
 import { BlurView } from 'expo-blur';
 import React, { ReactNode, useCallback, useState } from 'react';
 import { BackHandler, StyleSheet, TouchableOpacity, View } from 'react-native';

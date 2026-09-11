@@ -16,7 +16,7 @@ import { BlurView } from 'expo-blur';
 import { GeistText } from '@/components/GeistText';
 import { Ionicons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect } from 'expo-router/react-navigation';
 
 interface FileUploadBottomSheetProps {
   sheetRef: React.RefObject<BottomSheetModal | null>;

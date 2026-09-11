@@ -9,6 +9,7 @@ module.exports = {
     userInterfaceStyle: 'dark',
     newArchEnabled: true,
     android: {
+      edgeToEdgeEnabled: true,
       package: 'com.riksterr.adsmasteroffline',
     },
     ios: {

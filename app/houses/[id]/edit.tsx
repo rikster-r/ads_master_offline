@@ -2,7 +2,7 @@ import { useCallback, useRef, useState } from 'react';
 import { View, StyleSheet, Alert } from 'react-native';
 import PagerView from 'react-native-pager-view';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { usePreventRemove } from '@react-navigation/native';
+import { usePreventRemove } from 'expo-router/react-navigation';
 import { useLocalSearchParams, useNavigation } from 'expo-router';
 
 import EditHouseInfo from '@/components/houses/editHouseTabs/EditInfo';
