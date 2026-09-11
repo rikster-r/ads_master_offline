@@ -114,7 +114,7 @@ const HousesPage = () => {
       {/* Header */}
       <PageHeader
         title="Дома"
-        subtitle={`${total} · ${showAll ? 'все' : 'активные'}`}
+        subtitle={`${showAll ? 'Все' : 'Активные'} · ${total}`}
         rightAccessory={
           <ActiveOnlySwitch value={showAll} onValueChange={setShowAll} />
         }

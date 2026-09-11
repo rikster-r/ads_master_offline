@@ -79,7 +79,7 @@ const OrganizationsPage = () => {
       {/* Header */}
       <PageHeader
         title="Организации"
-        subtitle={`Всего: ${filteredOrganizations.length}`}
+        subtitle={`${showAll ? 'Все' : 'Активные'} · ${filteredOrganizations.length}`}
         rightAccessory={
           <ActiveOnlySwitch value={showAll} onValueChange={setShowAll} />
         }
