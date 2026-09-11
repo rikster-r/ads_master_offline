@@ -62,9 +62,13 @@ const EditHouseOrganization = ({ setHasUnsavedChanges }: Props) => {
 
   const [errors, setErrors] = useState<Record<string, any>>({});
   const [isSaving, setIsSaving] = useState(false);
+  const [prevOrganization, setPrevOrganization] = useState(organization);
 
-  // Initialize form with organization data
-  useEffect(() => {
+  // Initialize form with organization data during render (not in an effect)
+  // to avoid an extra render pass — see react-hooks/set-state-in-effect.
+  if (organization !== prevOrganization) {
+    setPrevOrganization(organization);
+
     if (organization) {
       setFormData({
         address: organization.address || '',
@@ -75,7 +79,11 @@ const EditHouseOrganization = ({ setHasUnsavedChanges }: Props) => {
         schedule_id: organization.schedule_id?.toString() || '',
         employees: [], // Will be populated from house-specific employee assignments
       });
+    }
+  }
 
+  useEffect(() => {
+    if (organization) {
       setHasUnsavedChanges(false);
     }
   }, [organization, setHasUnsavedChanges]);

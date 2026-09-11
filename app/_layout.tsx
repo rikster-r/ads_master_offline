@@ -34,7 +34,7 @@ function AppContent() {
   useNetworkSync();
 
   useEffect(() => {
-    NavigationBar.setButtonStyleAsync('dark');
+    NavigationBar.setStyle('dark');
   }, [pathname]);
 
   // Hide splash screen when on the correct screen

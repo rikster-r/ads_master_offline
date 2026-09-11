@@ -9,7 +9,6 @@ module.exports = {
     userInterfaceStyle: 'dark',
     newArchEnabled: true,
     android: {
-      edgeToEdgeEnabled: true,
       package: 'com.riksterr.adsmasteroffline',
     },
     ios: {
@@ -17,6 +16,10 @@ module.exports = {
     },
     plugins: [
       'expo-router',
+      'expo-font',
+      'expo-image',
+      'expo-sqlite',
+      'expo-status-bar',
       [
         'expo-splash-screen',
         {

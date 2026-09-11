@@ -27,6 +27,32 @@ const HouseEditScreen = () => {
   const navigation = useNavigation();
   const pagerRef = useRef<PagerView>(null);
 
+  const confirmTabChange = useCallback(
+    (next: () => void) => {
+      if (!hasUnsavedChanges) {
+        next();
+        return;
+      }
+
+      Alert.alert(
+        'Несохранённые изменения',
+        'На этой вкладке есть несохранённые изменения. Вы уверены, что хотите уйти?',
+        [
+          { text: 'Отмена', style: 'cancel' },
+          {
+            text: 'Уйти',
+            style: 'destructive',
+            onPress: () => {
+              setHasUnsavedChanges(false);
+              next();
+            },
+          },
+        ],
+      );
+    },
+    [hasUnsavedChanges],
+  );
+
   const handleTabChange = useCallback(
     (newTab: string) => {
       confirmTabChange(() => {
@@ -35,7 +61,7 @@ const HouseEditScreen = () => {
         pagerRef.current?.setPage(index);
       });
     },
-    [hasUnsavedChanges],
+    [confirmTabChange],
   );
 
   const handlePageSelected = useCallback(
@@ -44,29 +70,6 @@ const HouseEditScreen = () => {
     },
     [],
   );
-
-  const confirmTabChange = (next: () => void) => {
-    if (!hasUnsavedChanges) {
-      next();
-      return;
-    }
-
-    Alert.alert(
-      'Несохранённые изменения',
-      'На этой вкладке есть несохранённые изменения. Вы уверены, что хотите уйти?',
-      [
-        { text: 'Отмена', style: 'cancel' },
-        {
-          text: 'Уйти',
-          style: 'destructive',
-          onPress: () => {
-            setHasUnsavedChanges(false);
-            next();
-          },
-        },
-      ],
-    );
-  };
 
   usePreventRemove(hasUnsavedChanges, ({ data }) => {
     Alert.alert(

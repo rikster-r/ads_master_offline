@@ -70,6 +70,7 @@ const OrganizationEditScreen = ({ setHasUnsavedChanges }: Props) => {
 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isSaving, setIsSaving] = useState(false);
+  const [prevOrganization, setPrevOrganization] = useState(organization);
 
   // Fetch branches
   const { data: branches, isLoading: branchesLoading } = useSWRNative<Branch[]>(
@@ -79,8 +80,11 @@ const OrganizationEditScreen = ({ setHasUnsavedChanges }: Props) => {
     ([url, token]) => fetcherWithToken(url, token),
   );
 
-  // Initialize form with organization data
-  useEffect(() => {
+  // Initialize form with organization data during render (not in an effect)
+  // to avoid an extra render pass — see react-hooks/set-state-in-effect.
+  if (organization !== prevOrganization) {
+    setPrevOrganization(organization);
+
     if (organization) {
       setFormData({
         name: organization.name || '',
@@ -98,7 +102,11 @@ const OrganizationEditScreen = ({ setHasUnsavedChanges }: Props) => {
         branch_id: organization.branch_id?.toString() || '',
         note: organization.note || '',
       });
+    }
+  }
 
+  useEffect(() => {
+    if (organization) {
       setHasUnsavedChanges(false);
     }
   }, [organization, setHasUnsavedChanges]);

@@ -65,6 +65,7 @@ const HouseEditExtrasScreen = ({ setHasUnsavedChanges }: Props) => {
   });
 
   const [isSaving, setIsSaving] = useState(false);
+  const [prevHouse, setPrevHouse] = useState(house);
 
   // Fetch resource organizations
   const { data: resourceOrganizations, isLoading: resourceOrgsLoading } =
@@ -75,8 +76,11 @@ const HouseEditExtrasScreen = ({ setHasUnsavedChanges }: Props) => {
       ([url, token]) => fetcherWithToken(url, token),
     );
 
-  // Initialize form with house data
-  useEffect(() => {
+  // Initialize form with house data during render (not in an effect) to
+  // avoid an extra render pass — see react-hooks/set-state-in-effect.
+  if (house !== prevHouse) {
+    setPrevHouse(house);
+
     if (house) {
       setFormData({
         barrier: house.barrier || false,
@@ -92,7 +96,11 @@ const HouseEditExtrasScreen = ({ setHasUnsavedChanges }: Props) => {
         pump: house.pump || '',
         resource_organizations: [],
       });
+    }
+  }
 
+  useEffect(() => {
+    if (house) {
       setHasUnsavedChanges(false);
     }
   }, [house, setHasUnsavedChanges]);

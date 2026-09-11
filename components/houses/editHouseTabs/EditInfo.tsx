@@ -85,6 +85,7 @@ const EditHouseInfo = ({ setHasUnsavedChanges }: Props) => {
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isSaving, setIsSaving] = useState(false);
+  const [prevHouse, setPrevHouse] = useState(house);
 
   // Fetch address types
   const { data: addressTypes, isLoading: addressTypesLoading } = useSWRNative<
@@ -96,8 +97,11 @@ const EditHouseInfo = ({ setHasUnsavedChanges }: Props) => {
     ([url, token]) => fetcherWithToken(url, token),
   );
 
-  // Initialize form with house data
-  useEffect(() => {
+  // Initialize form with house data during render (not in an effect) to
+  // avoid an extra render pass — see react-hooks/set-state-in-effect.
+  if (house !== prevHouse) {
+    setPrevHouse(house);
+
     if (house) {
       setFormData({
         city: house.city || '',
@@ -129,7 +133,11 @@ const EditHouseInfo = ({ setHasUnsavedChanges }: Props) => {
         },
         exceptServiceTime: [],
       });
+    }
+  }
 
+  useEffect(() => {
+    if (house) {
       setHasUnsavedChanges(false);
     }
   }, [house, setHasUnsavedChanges]);

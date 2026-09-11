@@ -5,7 +5,7 @@ import { isAdmin } from '@/lib/roles';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams } from 'expo-router';
 import { useVideoPlayer, VideoView } from 'expo-video';
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
 import {
   ActivityIndicator,
   Linking,
@@ -73,6 +73,7 @@ const ViewHouseFiles = () => {
     string
   > | null>(null);
   const latestRequestedFileIdRef = useRef<number | null>(null);
+  const [prevId, setPrevId] = useState(id);
 
   const imageFiles = useMemo(
     () => (house?.files ?? []).filter((f) => f.mime_type?.startsWith('image/')),
@@ -84,9 +85,13 @@ const ViewHouseFiles = () => {
     [imageFiles, resolvedImageUris],
   );
 
-  useEffect(() => {
+  // Reset resolved image URIs when navigating to a different house — done
+  // during render (not in an effect) to avoid an extra render pass, see
+  // react-hooks/set-state-in-effect.
+  if (id !== prevId) {
+    setPrevId(id);
     setResolvedImageUris(null);
-  }, [id]);
+  }
 
   const getFileIcon = (mime: string) => {
     if (mime?.startsWith('image/')) return 'image-outline';
