@@ -410,8 +410,8 @@ describe('createHousesRepository', () => {
     expect(db.runAsync).toHaveBeenCalledWith(
       expect.stringContaining('INSERT OR REPLACE INTO house_tariffs'),
       // branch_id: '3' (string, per API contract) must become 3 (number);
-      // rate: true must become 1.
-      ['srv:100', 55, 3, 'srv:7', '2026-01-01', '2026-12-31', 1, '150.00'],
+      // rate: true must become 1; a real (not "today") end date → open_ended 0.
+      ['srv:100', 55, 3, 'srv:7', '2026-01-01', '2026-12-31', 1, '150.00', 0],
     );
     expect(db.runAsync).toHaveBeenCalledWith(
       expect.stringContaining('DELETE FROM except_service_times WHERE house_local_id = ?'),

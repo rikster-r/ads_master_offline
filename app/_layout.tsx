@@ -37,9 +37,15 @@ function AppContent() {
     NavigationBar.setStyle('dark');
   }, [pathname]);
 
-  // Hide splash screen when on the correct screen
+  // Hide splash screen when on the correct screen — or when there's an error
+  // to show (app/index.tsx renders it), otherwise the splash would cover the
+  // error screen and its retry button forever.
   useEffect(() => {
-    if (!isAppReady || appError) return;
+    if (appError) {
+      SplashScreen.hideAsync();
+      return;
+    }
+    if (!isAppReady) return;
 
     if (pathname === target.public || pathname === '/initial-download') {
       SplashScreen.hideAsync();

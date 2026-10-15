@@ -5,6 +5,7 @@ import {
   mapHouseSummaryRow,
   mapHouseDetailRow,
   houseDetailToRow,
+  isOpenEndedTariffTo,
   type HouseListRow,
   type HouseDetailRow,
   type HouseTariffRow,
@@ -13,7 +14,7 @@ import {
 } from './houseMappers';
 
 const LIST_SELECT = `
-  SELECT houses.*, organizations.server_id AS organization_server_id, house_tariffs.date_maintenance_to AS date_maintenance_to
+  SELECT houses.*, organizations.server_id AS organization_server_id, house_tariffs.date_maintenance_to AS date_maintenance_to, house_tariffs.open_ended AS tariff_open_ended
   FROM houses
   LEFT JOIN organizations ON organizations.local_id = houses.organization_local_id
   LEFT JOIN house_tariffs ON house_tariffs.house_local_id = houses.local_id
@@ -51,6 +52,9 @@ export interface HousesRepository {
   // mapHouseListRow like getAllSummaries, since `dirty` is sync bookkeeping
   // that must not leak into the app-facing House type.
   getDirtyFlagsByServerId(): Promise<{ server_id: number; dirty: number }[]>;
+  // Synced houses whose tariff's open_ended flag is still unknown (see
+  // db/migrations/003_tariff_open_ended.ts) — pullHouses refetches these.
+  getServerIdsWithUnknownTariffKind(): Promise<number[]>;
   getDetailByServerId(
     serverId: number,
   ): Promise<(HouseDetailed & { local_id: string; organization_local_id: string | null }) | null>;
@@ -117,6 +121,16 @@ export function createHousesRepository(db: SqlExecutor): HousesRepository {
         'SELECT server_id, dirty FROM houses WHERE server_id IS NOT NULL;',
         [],
       );
+    },
+
+    async getServerIdsWithUnknownTariffKind() {
+      const rows = await db.getAllAsync<{ server_id: number }>(
+        `SELECT houses.server_id FROM houses
+         LEFT JOIN house_tariffs ON house_tariffs.house_local_id = houses.local_id
+         WHERE houses.server_id IS NOT NULL AND house_tariffs.open_ended IS NULL;`,
+        [],
+      );
+      return rows.map((r) => r.server_id);
     },
 
     async getSummariesByOrganizationServerId(organizationServerId: number) {
@@ -203,7 +217,7 @@ export function createHousesRepository(db: SqlExecutor): HousesRepository {
         );
 
         await db.runAsync(
-          'INSERT OR REPLACE INTO house_tariffs (house_local_id, server_id, branch_id, organization_local_id, date_maintenance_from, date_maintenance_to, rate, sum_rate) VALUES (?, ?, ?, ?, ?, ?, ?, ?);',
+          'INSERT OR REPLACE INTO house_tariffs (house_local_id, server_id, branch_id, organization_local_id, date_maintenance_from, date_maintenance_to, rate, sum_rate, open_ended) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);',
           [
             localId,
             house.house_tariff?.id ?? null,
@@ -215,6 +229,7 @@ export function createHousesRepository(db: SqlExecutor): HousesRepository {
             house.house_tariff?.date_maintenance_to ?? null,
             house.house_tariff?.rate ? 1 : 0,
             house.house_tariff?.sum_rate ?? null,
+            isOpenEndedTariffTo(house.house_tariff?.date_maintenance_to) ? 1 : 0,
           ],
         );
 

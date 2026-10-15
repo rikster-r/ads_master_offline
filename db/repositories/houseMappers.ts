@@ -1,3 +1,5 @@
+import { formatMoscowDateTime, moscowCalendarDay, parseMoscowDateTime } from '@/utils/dates';
+
 export interface HouseListRow {
   local_id: string;
   server_id: number;
@@ -29,6 +31,7 @@ export interface HouseListRow {
   server_updated_at: string | null;
   deleted_at: string | null;
   date_maintenance_to: string | null;
+  tariff_open_ended: number | null;
 }
 
 export interface HouseDetailRow extends HouseListRow {
@@ -52,6 +55,24 @@ export interface HouseTariffRow {
   date_maintenance_to: string | null;
   rate: number;
   sum_rate: string | null;
+  open_ended?: number | null;
+}
+
+// Open-ended tariffs (db/migrations/003_tariff_open_ended.ts) read back as
+// "now", exactly like the live API emits them, so every consumer (the list's
+// active filter, ViewInfo/EditInfo) keeps behaving as it does online.
+function resolveMaintenanceTo(
+  storedTo: string | null,
+  openEnded: number | null | undefined,
+): string | null {
+  return openEnded === 1 ? formatMoscowDateTime(new Date()) : storedTo;
+}
+
+// True when the server's date_maintenance_to falls on the Moscow calendar day
+// the response was received — the backend's way of saying "no end date".
+export function isOpenEndedTariffTo(dateMaintenanceTo: string | null | undefined): boolean {
+  const end = parseMoscowDateTime(dateMaintenanceTo ?? '');
+  return end !== null && moscowCalendarDay(end) === moscowCalendarDay(new Date());
 }
 
 export interface ExceptServiceTimeRow {
@@ -112,7 +133,10 @@ export function mapHouseListRow(row: HouseListRow): House & { local_id: string }
 export function mapHouseSummaryRow(
   row: HouseListRow,
 ): House & { local_id: string; date_maintenance_to: string | null } {
-  return { ...mapHouseListRow(row), date_maintenance_to: row.date_maintenance_to };
+  return {
+    ...mapHouseListRow(row),
+    date_maintenance_to: resolveMaintenanceTo(row.date_maintenance_to, row.tariff_open_ended),
+  };
 }
 
 export function mapHouseDetailRow(
@@ -144,7 +168,10 @@ export function mapHouseDetailRow(
           ? String(tariffRow.organization_server_id)
           : '',
       date_maintenance_from: tariffRow.date_maintenance_from as string,
-      date_maintenance_to: tariffRow.date_maintenance_to as string,
+      date_maintenance_to: resolveMaintenanceTo(
+        tariffRow.date_maintenance_to,
+        tariffRow.open_ended,
+      ) as string,
       rate: tariffRow.rate === 1,
       sum_rate: tariffRow.sum_rate,
     },

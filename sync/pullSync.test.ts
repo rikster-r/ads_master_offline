@@ -21,6 +21,9 @@ function createFakeHousesRepository(
     async getDirtyFlagsByServerId() {
       return [];
     },
+    async getServerIdsWithUnknownTariffKind() {
+      return [];
+    },
     async getDetailByServerId() {
       return null;
     },
@@ -178,6 +181,50 @@ describe('pullHouses', () => {
     await pullHouses({ fetchJson, housesRepo, db });
 
     expect(housesRepo.upserted.map((h) => h.id)).toEqual([1]);
+  });
+
+  it('refetches an unchanged house whose tariff open_ended flag is still unknown', async () => {
+    const localHouses: LocalHouse[] = [
+      { id: 1, updated_at: '2026-01-01T00:00:00Z', local_id: 'srv:1' } as LocalHouse,
+      { id: 2, updated_at: '2026-01-01T00:00:00Z', local_id: 'srv:2' } as LocalHouse,
+    ];
+    const housesRepo = createFakeHousesRepository(localHouses);
+    housesRepo.getServerIdsWithUnknownTariffKind = async () => [1];
+    const db = createFakeDb([]);
+    const fetchJson = buildFetchJson({
+      '/houses?per_page=100&page=1': {
+        data: [
+          { id: 1, updated_at: '2026-01-01T00:00:00Z' },
+          { id: 2, updated_at: '2026-01-01T00:00:00Z' },
+        ],
+        meta: { current_page: 1, last_page: 1 },
+      },
+      '/houses/1': { id: 1, updated_at: '2026-01-01T00:00:00Z' },
+    });
+
+    await pullHouses({ fetchJson, housesRepo, db });
+
+    expect(housesRepo.upserted.map((h) => h.id)).toEqual([1]);
+  });
+
+  it('does NOT refetch a dirty house even when its tariff open_ended flag is unknown', async () => {
+    const localHouses: LocalHouse[] = [
+      { id: 1, updated_at: '2026-01-01T00:00:00Z', local_id: 'srv:1' } as LocalHouse,
+    ];
+    const housesRepo = createFakeHousesRepository(localHouses);
+    housesRepo.getDirtyFlagsByServerId = async () => [{ server_id: 1, dirty: 1 }];
+    housesRepo.getServerIdsWithUnknownTariffKind = async () => [1];
+    const db = createFakeDb([]);
+    const fetchJson = buildFetchJson({
+      '/houses?per_page=100&page=1': {
+        data: [{ id: 1, updated_at: '2026-01-01T00:00:00Z' }],
+        meta: { current_page: 1, last_page: 1 },
+      },
+    });
+
+    await pullHouses({ fetchJson, housesRepo, db });
+
+    expect(housesRepo.upserted).toHaveLength(0);
   });
 
   it('fetches detail and upserts a house id that is new (not present locally at all)', async () => {
@@ -384,6 +431,9 @@ function createFakeHousesRepositoryWithSummaries(
       return summaries.map((h) => ({ ...h, date_maintenance_to: h.date_maintenance_to ?? null }));
     },
     async getDirtyFlagsByServerId() {
+      return [];
+    },
+    async getServerIdsWithUnknownTariffKind() {
       return [];
     },
     async getDetailByServerId() {

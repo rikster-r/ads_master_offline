@@ -1,5 +1,5 @@
 // utils/dates.test.ts
-import { isMaintenanceEndOpenEnded, parseMoscowDateTime } from './dates';
+import { formatMoscowDateTime, isMaintenanceEndOpenEnded, parseMoscowDateTime } from './dates';
 
 describe('isMaintenanceEndOpenEnded', () => {
   test('returns true when the end date is today', () => {
@@ -29,5 +29,24 @@ describe('parseMoscowDateTime', () => {
 
   test('returns null for an empty string', () => {
     expect(parseMoscowDateTime('')).toBeNull();
+  });
+
+  test('accepts a bare date as Moscow midnight, in both DD.MM.YYYY and YYYY-MM-DD', () => {
+    expect(parseMoscowDateTime('31.12.2026')?.toISOString()).toBe('2026-12-30T21:00:00.000Z');
+    expect(parseMoscowDateTime('2026-12-31')?.toISOString()).toBe('2026-12-30T21:00:00.000Z');
+  });
+
+  test('returns null instead of throwing on an unrecognised format', () => {
+    expect(parseMoscowDateTime('не дата')).toBeNull();
+  });
+});
+
+describe('formatMoscowDateTime', () => {
+  test('formats in Moscow time and round-trips through parseMoscowDateTime', () => {
+    const date = new Date('2026-10-16T22:30:00Z');
+    expect(formatMoscowDateTime(date)).toBe('17.10.2026 01:30');
+    expect(parseMoscowDateTime(formatMoscowDateTime(date))?.toISOString()).toBe(
+      '2026-10-16T22:30:00.000Z',
+    );
   });
 });

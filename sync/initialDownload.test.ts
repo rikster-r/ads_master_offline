@@ -30,6 +30,9 @@ function createFakeHousesRepository(): HousesRepository & { upserted: HouseDetai
     async getDirtyFlagsByServerId() {
       return [];
     },
+    async getServerIdsWithUnknownTariffKind() {
+      return [];
+    },
     async getDetailByServerId() {
       return null;
     },
@@ -282,6 +285,9 @@ describe('runInitialDownload', () => {
         return [];
       },
       async getDirtyFlagsByServerId() {
+        return [];
+      },
+      async getServerIdsWithUnknownTariffKind() {
         return [];
       },
       async getDetailByServerId() {

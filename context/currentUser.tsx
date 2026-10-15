@@ -12,60 +12,116 @@ interface UserContextType {
   logout: () => Promise<void>;
   isLoading: boolean;
   error: unknown;
-  mutate: KeyedMutator<User>;
+  mutate: KeyedMutator<User | null>;
 }
 
 const TOKEN_KEY = 'authToken';
+// Last successfully fetched profile. The app must start without network, so
+// the profile request below only refreshes this copy — it never blocks
+// startup when the server is unreachable.
+const USER_CACHE_KEY = 'cachedUser';
+const PROFILE_TIMEOUT_MS = 15000;
+
 const UserContext = createContext<UserContextType | null>(null);
 
 type ProviderProps = {
   children: React.ReactNode;
 };
 
-const fetcher = async (url: string, token: string) => {
-  if (!token) return undefined;
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
-  });
-  if (!res.ok) return undefined;
-  return res.json();
+// null — the server rejected the token (go to login); throws on network
+// failures and other server errors, so the cached profile stays in use.
+const fetcher = async (url: string, token: string): Promise<User | null> => {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), PROFILE_TIMEOUT_MS);
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      signal: controller.signal,
+    });
+    if (res.status === 401 || res.status === 403) return null;
+    if (!res.ok) throw new Error(`Profile request failed: ${res.status}`);
+    return res.json();
+  } finally {
+    clearTimeout(timeout);
+  }
 };
+
+async function readCachedUser(): Promise<User | null> {
+  try {
+    const raw = await SecureStore.getItemAsync(USER_CACHE_KEY);
+    return raw ? (JSON.parse(raw) as User) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function writeCachedUser(user: User | null): Promise<void> {
+  try {
+    if (user) {
+      await SecureStore.setItemAsync(USER_CACHE_KEY, JSON.stringify(user));
+    } else {
+      await SecureStore.deleteItemAsync(USER_CACHE_KEY);
+    }
+  } catch (error) {
+    console.error('Failed to update cached user profile:', error);
+  }
+}
 
 export const UserProvider = ({ children }: ProviderProps) => {
   const [token, setToken] = useState<string | null>(null);
+  const [cachedUser, setCachedUser] = useState<User | null>(null);
+  const [isHydrated, setIsHydrated] = useState(false);
 
   const router = useRouter();
 
-  const shouldFetch = token && process.env.EXPO_PUBLIC_API_URL;
+  const shouldFetch = isHydrated && token && process.env.EXPO_PUBLIC_API_URL;
 
   const {
-    data: user,
+    data,
     error,
     mutate: mutateUser,
-    isLoading,
-  } = useSWRNative<User>(
+    isLoading: isFetching,
+  } = useSWRNative<User | null>(
     shouldFetch
       ? [`${process.env.EXPO_PUBLIC_API_URL}/auth/profile`, token]
       : null,
-    ([url, token]) => fetcher(url, token),
+    ([url, token]: [string, string]) => fetcher(url, token),
   );
 
   useEffect(() => {
-    const loadToken = async () => {
-      const storedToken = await SecureStore.getItemAsync(TOKEN_KEY);
+    const hydrate = async () => {
+      const [storedToken, storedUser] = await Promise.all([
+        SecureStore.getItemAsync(TOKEN_KEY),
+        readCachedUser(),
+      ]);
       if (storedToken) {
         setToken(storedToken);
+        setCachedUser(storedUser);
       }
+      setIsHydrated(true);
     };
-    loadToken();
+    hydrate();
   }, []);
+
+  // Keep the offline copy in step with every server answer (for the next
+  // launch — in this session `data` itself already takes precedence below).
+  useEffect(() => {
+    if (data === undefined) return;
+    writeCachedUser(data);
+  }, [data]);
+
+  // data === null means the server rejected the token; otherwise fall back to
+  // the cached profile while offline (or while the refresh is in flight).
+  const user = data === null ? undefined : (data ?? cachedUser ?? undefined);
 
   const login = async (newToken: string, user: User) => {
     await SecureStore.setItemAsync(TOKEN_KEY, newToken);
+    await writeCachedUser(user);
+    setCachedUser(user);
     setToken(newToken);
     mutateUser(user);
 
@@ -83,6 +139,8 @@ export const UserProvider = ({ children }: ProviderProps) => {
     }
 
     await SecureStore.deleteItemAsync(TOKEN_KEY);
+    await writeCachedUser(null);
+    setCachedUser(null);
     setToken(null);
     mutateUser(undefined, false);
 
@@ -96,8 +154,10 @@ export const UserProvider = ({ children }: ProviderProps) => {
         token,
         login,
         logout,
-        isLoading,
-        error,
+        isLoading: !isHydrated || (isFetching && !user),
+        // A failed refresh only matters when there's no cached profile to
+        // fall back on.
+        error: user ? undefined : error,
         mutate: mutateUser,
       }}
     >

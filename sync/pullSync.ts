@@ -65,21 +65,27 @@ export async function pullHouses(deps: {
   housesRepo: HousesRepository;
   db: SqlExecutor;
 }): Promise<void> {
-  const [summaries, localHouses, dirtyFlags] = await Promise.all([
+  const [summaries, localHouses, dirtyFlags, unknownTariffKindIds] = await Promise.all([
     fetchAllHouseSummaries(deps.fetchJson),
     deps.housesRepo.getAllSummaries(),
     deps.housesRepo.getDirtyFlagsByServerId(),
+    deps.housesRepo.getServerIdsWithUnknownTariffKind(),
   ]);
 
   const localByServerId = new Map(
     localHouses.filter((h) => h.id != null).map((h) => [h.id, h]),
   );
   const dirtyByServerId = new Map(dirtyFlags.map((d) => [d.server_id, d.dirty]));
+  const unknownTariffKind = new Set(unknownTariffKindIds);
 
   const changed = summaries.filter((summary) => {
     const local = localByServerId.get(summary.id);
     if (!local) return true; // new house — always fetch
     if (dirtyByServerId.get(summary.id) === 1) return false; // unsynced local edit — protected
+    // Stored before the tariff's open_ended flag existed (or created
+    // offline) — refetch once so the flag gets filled in, otherwise an
+    // open-ended contract keeps its frozen download-day "end date".
+    if (unknownTariffKind.has(summary.id)) return true;
     return local.updated_at !== summary.updated_at;
   });
 
