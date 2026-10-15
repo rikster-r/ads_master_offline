@@ -17,12 +17,41 @@ function formatStatusErrorMessage(url: string, status: number): string {
   return `Запрос ${url} завершился с кодом ${status}`;
 }
 
+// React Native's fetch has no timeout of its own (on Android OkHttp's are
+// disabled), so a request stalled by a network switch or a captive portal
+// would never settle — and the sync cycle awaiting it would hold the shared
+// sync lock forever, silently disabling every later sync for the session.
+// A timed-out request surfaces as an ordinary network error.
+const GET_TIMEOUT_MS = 30_000;
+const SEND_TIMEOUT_MS = 60_000;
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw new Error(`timeout after ${timeoutMs / 1000}s`);
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function apiGetJson<T>(url: string, token: string): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(url, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
+    response = await fetchWithTimeout(
+      url,
+      { headers: { Authorization: `Bearer ${token}` } },
+      GET_TIMEOUT_MS,
+    );
   } catch (error) {
     throw new Error(formatNetworkErrorMessage(url, error));
   }
@@ -48,11 +77,15 @@ export async function apiSendJson<T>(
 ): Promise<ApiSendResult<T>> {
   let response: Response;
   try {
-    response = await fetch(url, {
-      method,
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
+    response = await fetchWithTimeout(
+      url,
+      {
+        method,
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      },
+      SEND_TIMEOUT_MS,
+    );
   } catch (error) {
     return { ok: false, kind: 'network', error: formatNetworkErrorMessage(url, error) };
   }

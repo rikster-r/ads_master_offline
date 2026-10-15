@@ -60,32 +60,46 @@ export async function getPendingEntityRefKeys(db: SqlExecutor): Promise<Set<stri
   return keys;
 }
 
+// Server ids of entities deleted locally whose DELETE hasn't reached the
+// server yet. Pull must not re-download them as "new" — they'd reappear in
+// the lists until the DELETE goes out. The id comes from entity_server_ids
+// (the entity's own row is already gone, see sync/queueOperation.ts).
+export async function getPendingDeleteServerIds(
+  db: SqlExecutor,
+  entityType: EntityRef['type'],
+): Promise<Set<number>> {
+  const rows = await db.getAllAsync<{ server_id: number }>(
+    `SELECT ids.server_id FROM pending_operations ops
+     JOIN entity_server_ids ids
+       ON ids.entity_type = ops.primary_entity_type AND ids.local_id = ops.primary_entity_local_id
+     WHERE ops.method = 'DELETE' AND ops.status = 'pending' AND ops.primary_entity_type = ?;`,
+    [entityType],
+  );
+  return new Set(rows.map((r) => r.server_id));
+}
+
 export async function pullHouses(deps: {
   fetchJson: <T>(path: string) => Promise<T>;
   housesRepo: HousesRepository;
   db: SqlExecutor;
 }): Promise<void> {
-  const [summaries, localHouses, dirtyFlags, unknownTariffKindIds] = await Promise.all([
+  const [summaries, localHouses, dirtyFlags, pendingDeletes] = await Promise.all([
     fetchAllHouseSummaries(deps.fetchJson),
     deps.housesRepo.getAllSummaries(),
     deps.housesRepo.getDirtyFlagsByServerId(),
-    deps.housesRepo.getServerIdsWithUnknownTariffKind(),
+    getPendingDeleteServerIds(deps.db, 'house'),
   ]);
 
   const localByServerId = new Map(
     localHouses.filter((h) => h.id != null).map((h) => [h.id, h]),
   );
   const dirtyByServerId = new Map(dirtyFlags.map((d) => [d.server_id, d.dirty]));
-  const unknownTariffKind = new Set(unknownTariffKindIds);
 
   const changed = summaries.filter((summary) => {
+    if (pendingDeletes.has(summary.id)) return false; // deleted locally, DELETE not sent yet
     const local = localByServerId.get(summary.id);
     if (!local) return true; // new house — always fetch
     if (dirtyByServerId.get(summary.id) === 1) return false; // unsynced local edit — protected
-    // Stored before the tariff's open_ended flag existed (or created
-    // offline) — refetch once so the flag gets filled in, otherwise an
-    // open-ended contract keeps its frozen download-day "end date".
-    if (unknownTariffKind.has(summary.id)) return true;
     return local.updated_at !== summary.updated_at;
   });
 
@@ -123,6 +137,59 @@ export async function pullHouses(deps: {
   }
 }
 
+// Refetches one batch of houses whose tariff open_ended flag is still unknown
+// (stored before db/migrations/003_tariff_open_ended.ts) so the flag gets
+// filled in. Deliberately NOT part of pullHouses: right after the upgrade
+// that's every house (~10k detail requests), and inside Pull it would hold
+// back the push of the user's own edits until all of them succeeded. Run in
+// batches after Push instead (see sync/syncCycle.ts); a failed house is just
+// left for a later batch rather than failing the cycle.
+export async function backfillUnknownTariffKinds(
+  deps: {
+    fetchJson: <T>(path: string) => Promise<T>;
+    housesRepo: HousesRepository;
+    db: SqlExecutor;
+  },
+  batchSize: number,
+): Promise<{ attempted: number; upserted: number; hasMore: boolean }> {
+  const ids = await deps.housesRepo.getServerIdsWithUnknownTariffKind();
+  const batch = ids.slice(0, batchSize);
+  let upserted = 0;
+  let failed = 0;
+
+  const stalePaths: string[] = [];
+  try {
+    const writeLock = createMutex();
+    await mapWithConcurrency(batch, FETCH_CONCURRENCY, async (serverId) => {
+      let detail: HouseDetailed;
+      try {
+        detail = await deps.fetchJson<HouseDetailed>(`/houses/${serverId}`);
+      } catch {
+        failed++;
+        return;
+      }
+      await writeLock(async () => {
+        // Re-checked under the write lock: the user may have edited this
+        // house (dirty=1) while its detail was being fetched.
+        const row = await deps.db.getFirstAsync<{ dirty: number }>(
+          'SELECT dirty FROM houses WHERE server_id = ?;',
+          [serverId],
+        );
+        if (!row || row.dirty === 1) return;
+        stalePaths.push(...(await deps.housesRepo.upsertFromServer(detail)));
+        upserted++;
+      });
+    });
+  } finally {
+    await cleanupStaleFiles(stalePaths);
+  }
+
+  if (failed > 0) {
+    console.warn(`Tariff backfill: ${failed} of ${batch.length} house fetches failed`);
+  }
+  return { attempted: batch.length, upserted, hasMore: ids.length > batch.length };
+}
+
 // Organizations and employees carry no server updated_at anywhere in the
 // API, so there's no way to tell whether the server's version actually
 // changed since the last pull. Given that, any entity referenced by a
@@ -136,11 +203,14 @@ export async function pullOrganizationsAndEmployees(deps: {
   organizationsRepo: OrganizationsRepository;
   db: SqlExecutor;
 }): Promise<void> {
-  const [summaries, localOrgs, pendingKeys] = await Promise.all([
-    deps.fetchJson<Organization[]>('/organizations'),
-    deps.organizationsRepo.getAllSummaries(),
-    getPendingEntityRefKeys(deps.db),
-  ]);
+  const [summaries, localOrgs, pendingKeys, pendingOrgDeletes, pendingEmployeeDeletes] =
+    await Promise.all([
+      deps.fetchJson<Organization[]>('/organizations'),
+      deps.organizationsRepo.getAllSummaries(),
+      getPendingEntityRefKeys(deps.db),
+      getPendingDeleteServerIds(deps.db, 'organization'),
+      getPendingDeleteServerIds(deps.db, 'employee'),
+    ]);
 
   const serverIds = new Set(summaries.map((s) => s.id));
 
@@ -160,7 +230,8 @@ export async function pullOrganizationsAndEmployees(deps: {
   const toSync = summaries
     .map((summary) => ({ summary, local: localOrgs.find((o) => o.id === summary.id) }))
     .filter(
-      ({ local }) =>
+      ({ summary, local }) =>
+        !pendingOrgDeletes.has(summary.id) &&
         !(local && (pendingKeys.has(`organization:${local.local_id}`) || local.dirty === 1)),
     );
 
@@ -191,7 +262,7 @@ export async function pullOrganizationsAndEmployees(deps: {
       await deps.organizationsRepo.upsertOrganizationFromServer(detail);
       await deps.organizationsRepo.replaceEmployeesForOrganizationPreservingPending(
         summary.id,
-        employees,
+        employees.filter((e) => !pendingEmployeeDeletes.has(e.id)),
         protectedLocalIds,
       );
     });

@@ -36,6 +36,8 @@ interface FakeState {
   organizations: Map<string, FakeEntityRow>;
   employees: Map<string, FakeEntityRow>;
   pendingOperations: FakePendingOp[];
+  // entity_server_ids, keyed "type:localId"
+  serverIds: Map<string, number>;
 }
 
 function createFakeState(): FakeState {
@@ -44,6 +46,7 @@ function createFakeState(): FakeState {
     organizations: new Map(),
     employees: new Map(),
     pendingOperations: [],
+    serverIds: new Map(),
   };
 }
 
@@ -79,6 +82,18 @@ function createFakeDb(state: FakeState): FakeDb {
 
   const getFirstAsync = jest.fn(async (sql: string, params: unknown[]) => {
     getFirstAsyncCalls.push({ sql, params });
+
+    if (sql.includes('FROM entity_server_ids')) {
+      const [entityType, localId] = params as [EntityType, string];
+      const serverId = state.serverIds.get(`${entityType}:${localId}`);
+      return serverId != null ? { server_id: serverId } : null;
+    }
+
+    if (sql.includes('SELECT local_id FROM')) {
+      const table = tableForSql(sql, state);
+      const localId = params[0] as string;
+      return table?.has(localId) ? { local_id: localId } : null;
+    }
 
     if (sql.includes('SELECT server_id FROM')) {
       const table = tableForSql(sql, state);
@@ -119,7 +134,10 @@ function createFakeDb(state: FakeState): FakeDb {
   });
 
   const runAsync = jest.fn(async (sql: string, params: unknown[]): Promise<SqlRunResult> => {
-    if (sql.includes("UPDATE pending_operations SET status = 'failed'")) {
+    if (sql.includes('INSERT OR REPLACE INTO entity_server_ids')) {
+      const [entityType, localId, serverId] = params as [EntityType, string, number];
+      state.serverIds.set(`${entityType}:${localId}`, serverId);
+    } else if (sql.includes("UPDATE pending_operations SET status = 'failed'")) {
       const [lastError, id] = params as [string, number];
       const op = state.pendingOperations.find((o) => o.id === id);
       if (op) {
@@ -201,6 +219,162 @@ function setupModules(db: SqlExecutor, token: string | null): void {
 describe('pushQueue', () => {
   beforeEach(() => {
     jest.resetModules();
+  });
+
+  describe('DELETE of an entity whose row is already gone locally', () => {
+    function makeDeleteOp(overrides: Partial<FakePendingOp> & { id: number }) {
+      return makeOp({
+        method: 'DELETE',
+        endpoint_template: '/houses/h-del',
+        primary_entity_type: 'house',
+        primary_entity_local_id: 'h-del',
+        affected_entities: JSON.stringify([{ type: 'house', localId: 'h-del' }]),
+        ...overrides,
+      });
+    }
+
+    it('resolves the server id from entity_server_ids and sends the DELETE', async () => {
+      const state = createFakeState();
+      state.serverIds.set('house:h-del', 500);
+      state.pendingOperations.push(makeDeleteOp({ id: 1 }));
+      const db = createFakeDb(state);
+      setupModules(db, 'token');
+
+      const httpClient = require('./httpClient');
+      httpClient.apiDeleteJson.mockResolvedValue({ ok: true, data: undefined });
+
+      const { pushQueue } = require('./pushQueue');
+      await pushQueue();
+
+      expect(httpClient.apiDeleteJson).toHaveBeenCalledWith('https://api.test/houses/500', 'token');
+      expect(state.pendingOperations).toHaveLength(0);
+    });
+
+    it('waits (does not drop) while the entity\'s own create is still queued, then sends after the create succeeds in the same pass', async () => {
+      const state = createFakeState();
+      state.pendingOperations.push(
+        makeOp({
+          id: 1,
+          method: 'POST',
+          created_at: 'A',
+          endpoint_template: '/houses',
+          primary_entity_type: 'house',
+          primary_entity_local_id: 'h-del',
+          affected_entities: JSON.stringify([{ type: 'house', localId: 'h-del' }]),
+        }),
+        makeDeleteOp({ id: 2, created_at: 'B' }),
+      );
+      const db = createFakeDb(state);
+      setupModules(db, 'token');
+
+      const httpClient = require('./httpClient');
+      httpClient.apiPostJson.mockResolvedValue({ ok: true, data: { id: 77 } });
+      httpClient.apiDeleteJson.mockResolvedValue({ ok: true, data: undefined });
+
+      const { pushQueue } = require('./pushQueue');
+      await pushQueue();
+
+      // The POST's id is recorded even though the house row is gone.
+      expect(state.serverIds.get('house:h-del')).toBe(77);
+      expect(httpClient.apiDeleteJson).toHaveBeenCalledWith('https://api.test/houses/77', 'token');
+      expect(state.pendingOperations).toHaveLength(0);
+    });
+
+    it('keeps an op pending (not obsolete) while the create it depends on is still queued and unsent', async () => {
+      const state = createFakeState();
+      state.pendingOperations.push(
+        makeDeleteOp({ id: 1, created_at: 'A' }),
+        makeOp({
+          id: 2,
+          method: 'POST',
+          created_at: 'B',
+          endpoint_template: '/houses',
+          primary_entity_type: 'house',
+          primary_entity_local_id: 'h-del',
+          affected_entities: JSON.stringify([{ type: 'house', localId: 'h-del' }]),
+        }),
+      );
+      const db = createFakeDb(state);
+      setupModules(db, 'token');
+
+      const httpClient = require('./httpClient');
+      httpClient.apiPostJson.mockResolvedValue({ ok: false, kind: 'network', error: 'offline' });
+
+      const { pushQueue } = require('./pushQueue');
+      await pushQueue();
+
+      expect(httpClient.apiDeleteJson).not.toHaveBeenCalled();
+      expect(state.pendingOperations.map((o) => o.id)).toEqual([1, 2]);
+    });
+
+    it('drops an op that can never be resolved (row gone, no id recorded, no create queued) and carries on with the queue', async () => {
+      const state = createFakeState();
+      state.houses.set('h-1', { local_id: 'h-1', server_id: 10, dirty: 1 });
+      state.pendingOperations.push(
+        makeDeleteOp({ id: 1, created_at: 'A' }),
+        makeOp({ id: 2, created_at: 'B', endpoint_template: '/houses/h-1' }),
+      );
+      const db = createFakeDb(state);
+      setupModules(db, 'token');
+
+      const httpClient = require('./httpClient');
+      httpClient.apiPutJson.mockResolvedValue({ ok: true, data: {} });
+
+      const { pushQueue } = require('./pushQueue');
+      await pushQueue();
+
+      expect(httpClient.apiDeleteJson).not.toHaveBeenCalled();
+      expect(httpClient.apiPutJson).toHaveBeenCalledWith('https://api.test/houses/10', 'token', {});
+      expect(state.pendingOperations).toHaveLength(0);
+    });
+
+    it('treats a 404 on DELETE as already deleted: removes the op and carries on instead of blocking the queue', async () => {
+      const state = createFakeState();
+      state.serverIds.set('house:h-del', 500);
+      state.houses.set('h-1', { local_id: 'h-1', server_id: 10, dirty: 1 });
+      state.pendingOperations.push(
+        makeDeleteOp({ id: 1, created_at: 'A' }),
+        makeOp({ id: 2, created_at: 'B', endpoint_template: '/houses/h-1' }),
+      );
+      const db = createFakeDb(state);
+      setupModules(db, 'token');
+
+      const httpClient = require('./httpClient');
+      httpClient.apiDeleteJson.mockResolvedValue({
+        ok: false,
+        kind: 'network',
+        status: 404,
+        error: 'not found',
+      });
+      httpClient.apiPutJson.mockResolvedValue({ ok: true, data: {} });
+
+      const { pushQueue } = require('./pushQueue');
+      await pushQueue();
+
+      expect(httpClient.apiPutJson).toHaveBeenCalledTimes(1);
+      expect(state.pendingOperations).toHaveLength(0);
+    });
+
+    it('still aborts the pass on a 404 for a non-DELETE operation', async () => {
+      const state = createFakeState();
+      state.houses.set('h-1', { local_id: 'h-1', server_id: 10, dirty: 1 });
+      state.pendingOperations.push(makeOp({ id: 1, endpoint_template: '/houses/h-1' }));
+      const db = createFakeDb(state);
+      setupModules(db, 'token');
+
+      const httpClient = require('./httpClient');
+      httpClient.apiPutJson.mockResolvedValue({
+        ok: false,
+        kind: 'network',
+        status: 404,
+        error: 'not found',
+      });
+
+      const { pushQueue } = require('./pushQueue');
+      await pushQueue();
+
+      expect(state.pendingOperations.map((o) => o.id)).toEqual([1]);
+    });
   });
 
   it('processes pending operations in created_at (FIFO) order', async () => {

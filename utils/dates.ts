@@ -73,8 +73,12 @@ export const formatDateTime = (dateTimeString: string) => {
  * Splits a datetime string like "21.01.2026 05:09"
  * into { date, time } or detailed parts.
  */
-export function splitDatetime(datetime: string) {
-  const [date, time] = datetime.trim().split(' ');
+// Null-safe: locally stored houses can lack these values (offline-created
+// houses have no exist_time/arrival_time, tariff dates are optional), and
+// the screens call this during render.
+export function splitDatetime(datetime: string | null | undefined) {
+  if (!datetime) return { date: '', time: '' };
+  const [date, time = ''] = datetime.trim().split(' ');
   return { date, time };
 }
 

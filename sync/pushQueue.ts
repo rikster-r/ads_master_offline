@@ -3,7 +3,13 @@ import type { SqlExecutor, EntityType, EntityRef } from '@/db/repositories/types
 import { apiPostJson, apiPutJson, apiDeleteJson, type ApiSendResult } from './httpClient';
 import * as SecureStore from 'expo-secure-store';
 import { refreshCounts } from './syncStatus';
-import { ENTITY_TABLE, resolveEntityServerId, getReferencedRefs } from './entityRefs';
+import {
+  ENTITY_TABLE,
+  resolveEntityServerId,
+  getReferencedRefs,
+  recordEntityServerId,
+  isEntityGoneForGood,
+} from './entityRefs';
 
 interface PendingOperationRow {
   id: number;
@@ -158,15 +164,27 @@ export async function runPushQueuePass(): Promise<void> {
     // уже был обработан раньше в этом же цикле (см. resolvedThisPass) — сюда
     // попадаем только если create ещё не дошёл до сервера (например,
     // предыдущая операция в очереди сама прервала проход по 401/сети).
+    //
+    // Исключение — сущность, которая уже никогда не зарезолвится: её строки
+    // локально нет (удалена, в т.ч. каскадом родителя) и create для неё в
+    // очереди нет. Такая операция устарела — адресовать на сервере нечего, —
+    // и без удаления она висела бы pending вечно.
     let allResolved = true;
+    let obsolete = false;
     const resolutions: { localId: string; serverId: number }[] = [];
     for (const ref of referencedRefs) {
       const serverId = await resolveEntityServerId(db, ref.type, ref.localId, resolvedThisPass);
       if (serverId === null) {
         allResolved = false;
+        obsolete = await isEntityGoneForGood(db, ref.type, ref.localId);
         break;
       }
       resolutions.push({ localId: ref.localId, serverId });
+    }
+    if (obsolete) {
+      await db.runAsync(`DELETE FROM pending_operations WHERE id = ?;`, [op.id]);
+      await refreshCounts(db);
+      continue;
     }
     if (!allResolved) continue;
 
@@ -187,9 +205,16 @@ export async function runPushQueuePass(): Promise<void> {
           ? await apiPutJson(url, token, parsedBody)
           : await apiDeleteJson(url, token);
 
-    if (result.ok) {
+    // 404 на DELETE — сущности на сервере уже нет (например, её удалил
+    // другой пользователь): цель операции достигнута. Иначе она, как любой
+    // non-2xx, прерывала бы проход и навсегда блокировала всю очередь.
+    const alreadyDeleted =
+      op.method === 'DELETE' && !result.ok && result.kind === 'network' && result.status === 404;
+
+    if (result.ok || alreadyDeleted) {
+      const data = result.ok ? result.data : undefined;
       const table = ENTITY_TABLE[op.primary_entity_type];
-      const newServerId = op.method === 'POST' ? (result.data?.id ?? null) : null;
+      const newServerId = op.method === 'POST' ? (data?.id ?? null) : null;
 
       // Тот же приём, что и в queueOperation (Task 14): запись server_id и
       // удаление отправленной строки из очереди — в одной транзакции. Если
@@ -218,6 +243,9 @@ export async function runPushQueuePass(): Promise<void> {
             newServerId,
             op.primary_entity_local_id,
           ]);
+          // The row may already be gone (created offline, then deleted
+          // before this POST went out) — the queued DELETE still needs the id.
+          await recordEntityServerId(db, op.primary_entity_type, op.primary_entity_local_id, newServerId);
         }
         await db.runAsync(`DELETE FROM pending_operations WHERE id = ?;`, [op.id]);
 
@@ -245,8 +273,8 @@ export async function runPushQueuePass(): Promise<void> {
         // PUT /houses/{id}/organization don't return this and are skipped; this is
         // an accepted, documented limitation (design spec, "Известные ограничения",
         // item 5), not something this task fixes.
-        if (op.primary_entity_type === 'house' && result.data?.updated_at) {
-          const newUpdatedAt = result.data.updated_at as string;
+        if (op.primary_entity_type === 'house' && data?.updated_at) {
+          const newUpdatedAt = data.updated_at as string;
           await db.runAsync(`UPDATE houses SET server_updated_at = ? WHERE local_id = ?;`, [
             newUpdatedAt,
             op.primary_entity_local_id,

@@ -241,10 +241,10 @@ const ViewHouseInfo = () => {
             </View>
             <View style={{ flexDirection: 'column', alignItems: 'flex-end' }}>
               <GeistText weight={600} style={styles.infoValue}>
-                С {splitDatetime(house.exist_time).time}
+                С {splitDatetime(house.exist_time).time || house.maintenance_from}
               </GeistText>
               <GeistText weight={600} style={styles.infoValue}>
-                По {splitDatetime(house.arrival_time).time}
+                По {splitDatetime(house.arrival_time).time || house.maintenance_to}
               </GeistText>
             </View>
           </View>

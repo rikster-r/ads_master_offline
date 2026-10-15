@@ -2,6 +2,7 @@ import type { PullSyncDeps } from './pullSync';
 
 jest.mock('./pullSync', () => ({
   pullSync: jest.fn(),
+  backfillUnknownTariffKinds: jest.fn(async () => ({ attempted: 0, upserted: 0, hasMore: false })),
 }));
 
 // syncCycle.ts no longer owns its own single-flight flag — it shares the
@@ -189,6 +190,67 @@ describe('syncCycle', () => {
     expect(refreshCounts).toHaveBeenCalledWith('mock-db');
     expect(refreshLastSyncedAt).toHaveBeenCalledWith('mock-db');
   });
+
+  it('runs the tariff backfill only after the push, and pushes again after each batch that had work', async () => {
+    const { pullSync, backfillUnknownTariffKinds } = require('./pullSync');
+    const { runPushQueuePass } = require('./pushQueue');
+    const callOrder: string[] = [];
+
+    pullSync.mockImplementation(async () => {
+      callOrder.push('pullSync');
+    });
+    runPushQueuePass.mockImplementation(async () => {
+      callOrder.push('push');
+    });
+    backfillUnknownTariffKinds
+      .mockImplementationOnce(async () => {
+        callOrder.push('backfill');
+        return { attempted: 100, upserted: 100, hasMore: true };
+      })
+      .mockImplementationOnce(async () => {
+        callOrder.push('backfill');
+        return { attempted: 40, upserted: 40, hasMore: false };
+      });
+
+    const { runSyncCycle } = require('./syncCycle');
+    await runSyncCycle({} as PullSyncDeps);
+
+    expect(callOrder).toEqual(['pullSync', 'push', 'backfill', 'push', 'backfill', 'push']);
+  });
+
+  it('stops the backfill when a batch makes no progress (e.g. offline)', async () => {
+    const { pullSync, backfillUnknownTariffKinds } = require('./pullSync');
+    const { runPushQueuePass } = require('./pushQueue');
+
+    pullSync.mockImplementation(async () => {});
+    runPushQueuePass.mockImplementation(async () => {});
+    backfillUnknownTariffKinds.mockImplementation(async () => ({
+      attempted: 100,
+      upserted: 0,
+      hasMore: true,
+    }));
+
+    const { runSyncCycle } = require('./syncCycle');
+    await runSyncCycle({} as PullSyncDeps);
+
+    expect(backfillUnknownTariffKinds).toHaveBeenCalledTimes(1);
+  });
+
+  it('a failing backfill does not fail the cycle', async () => {
+    const { pullSync, backfillUnknownTariffKinds } = require('./pullSync');
+    const { runPushQueuePass } = require('./pushQueue');
+    const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+    pullSync.mockImplementation(async () => {});
+    runPushQueuePass.mockImplementation(async () => {});
+    backfillUnknownTariffKinds.mockImplementation(async () => {
+      throw new Error('boom');
+    });
+
+    const { runSyncCycle } = require('./syncCycle');
+    await expect(runSyncCycle({} as PullSyncDeps)).resolves.toBeUndefined();
+    consoleErrorSpy.mockRestore();
+  });
 });
 
 // Regression test for the bug this refactor fixes: pushQueue.ts and
@@ -279,6 +341,7 @@ describe('syncCycle + pushQueue integration: shared single-flight lock', () => {
     });
     jest.doMock('./pullSync', () => ({
       pullSync: jest.fn(() => pullPending),
+      backfillUnknownTariffKinds: jest.fn(async () => ({ attempted: 0, upserted: 0, hasMore: false })),
     }));
 
     const { runSyncCycle } = require('./syncCycle');
@@ -313,6 +376,7 @@ describe('syncCycle + pushQueue integration: shared single-flight lock', () => {
     const { apiPutJson } = setupRealPushQueueDeps(pendingOps);
     jest.doMock('./pullSync', () => ({
       pullSync: jest.fn(async () => {}),
+      backfillUnknownTariffKinds: jest.fn(async () => ({ attempted: 0, upserted: 0, hasMore: false })),
     }));
 
     const { pushQueue } = require('./pushQueue');

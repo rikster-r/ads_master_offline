@@ -115,13 +115,67 @@ describe('queueOperation', () => {
         applyLocally: jest.fn(async () => {}),
       });
 
-      const [, params] = (db.runAsync as jest.Mock).mock.calls[0];
+      const [, params] = (db.runAsync as jest.Mock).mock.calls.find(([sql]) =>
+        sql.includes('INSERT INTO pending_operations'),
+      );
       // body_json is TEXT NOT NULL — JSON.stringify(undefined) would produce
       // the JS value `undefined`, not a string, which would violate that
       // constraint. Confirm queueOperation falls back to '{}' instead.
       expect(params[2]).toBe('{}');
     },
   );
+
+  it('for a DELETE, snapshots the server_id into entity_server_ids BEFORE applyLocally removes the row, in the same transaction', async () => {
+    const calls: string[] = [];
+    const db = createFakeSqlExecutor({
+      withTransactionAsync: jest.fn(async (task: () => Promise<void>) => {
+        calls.push('tx-start');
+        await task();
+        calls.push('tx-end');
+      }),
+      runAsync: jest.fn(async (sql: string): Promise<SqlRunResult> => {
+        if (sql.includes('INSERT OR REPLACE INTO entity_server_ids')) calls.push('snapshot');
+        if (sql.includes('INSERT INTO pending_operations')) calls.push('insert');
+        return { changes: 1, lastInsertRowId: 1 };
+      }),
+    });
+    jest.doMock('@/db/client', () => ({
+      getDb: jest.fn().mockResolvedValue(db),
+    }));
+    const netinfo = require('@react-native-community/netinfo');
+    netinfo.fetch.mockResolvedValue({ isConnected: false });
+
+    const { queueOperation } = require('./queueOperation');
+
+    await queueOperation({
+      ...baseParams,
+      method: 'DELETE',
+      body: undefined,
+      applyLocally: jest.fn(async () => {
+        calls.push('applyLocally');
+      }),
+    });
+
+    expect(calls).toEqual(['tx-start', 'snapshot', 'applyLocally', 'insert', 'tx-end']);
+    const [, snapshotParams] = (db.runAsync as jest.Mock).mock.calls[0];
+    expect(snapshotParams).toEqual(['house', 'h-1']);
+  });
+
+  it('does not snapshot entity_server_ids for a non-DELETE operation', async () => {
+    const db = createFakeSqlExecutor();
+    jest.doMock('@/db/client', () => ({
+      getDb: jest.fn().mockResolvedValue(db),
+    }));
+    const netinfo = require('@react-native-community/netinfo');
+    netinfo.fetch.mockResolvedValue({ isConnected: false });
+
+    const { queueOperation } = require('./queueOperation');
+
+    await queueOperation({ ...baseParams, applyLocally: jest.fn(async () => {}) });
+
+    const sqls = (db.runAsync as jest.Mock).mock.calls.map(([sql]) => sql as string);
+    expect(sqls.some((sql) => sql.includes('entity_server_ids'))).toBe(false);
+  });
 
   it('does not call pushQueue when NetInfo reports offline', async () => {
     const db = createFakeSqlExecutor();

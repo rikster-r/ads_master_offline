@@ -118,16 +118,20 @@ const EditHouseInfo = ({ setHasUnsavedChanges }: Props) => {
         square: house.square || '',
         intercom_code: house.intercom_code || '',
         key_location: house.key_location || '',
-        maintenance_from: splitDatetime(house.exist_time).time || '',
-        maintenance_to: splitDatetime(house.arrival_time).time || '',
+        maintenance_from: splitDatetime(house.exist_time).time || house.maintenance_from || '',
+        maintenance_to: splitDatetime(house.arrival_time).time || house.maintenance_to || '',
         address_type_id: house.address_type_id?.toString() || '',
         commercial: house.commercial || false,
         note: house.note || '',
         houseTariff: {
           date_maintenance_from:
             splitDatetime(house.house_tariff.date_maintenance_from).date || '',
-          date_maintenance_to:
-            splitDatetime(house.house_tariff.date_maintenance_to).date || '',
+          // An open-ended contract's end date is only a stand-in "now" —
+          // pre-filling it would send it back on save as a real end date and
+          // expire the contract the next day. Empty is sent as null.
+          date_maintenance_to: house.house_tariff.open_ended
+            ? ''
+            : splitDatetime(house.house_tariff.date_maintenance_to).date || '',
           rate: house.house_tariff?.rate ?? false,
           sum_rate: house.house_tariff?.sum_rate ?? null,
         },

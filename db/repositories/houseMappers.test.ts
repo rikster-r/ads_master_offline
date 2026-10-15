@@ -212,6 +212,7 @@ describe('mapHouseDetailRow', () => {
       date_maintenance_to: '2026-12-31',
       rate: true,
       sum_rate: '150.00',
+      open_ended: false,
     });
     expect(houseDetailed.execpt_service_times).toEqual([
       { id: 1, day: 1, time_from: '12:00', time_to: '13:00' },

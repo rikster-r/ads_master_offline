@@ -52,8 +52,9 @@ export interface HousesRepository {
   // mapHouseListRow like getAllSummaries, since `dirty` is sync bookkeeping
   // that must not leak into the app-facing House type.
   getDirtyFlagsByServerId(): Promise<{ server_id: number; dirty: number }[]>;
-  // Synced houses whose tariff's open_ended flag is still unknown (see
-  // db/migrations/003_tariff_open_ended.ts) — pullHouses refetches these.
+  // Synced, non-dirty houses whose tariff's open_ended flag is still unknown
+  // (see db/migrations/003_tariff_open_ended.ts) — sync/pullSync.ts's
+  // backfillUnknownTariffKinds refetches these.
   getServerIdsWithUnknownTariffKind(): Promise<number[]>;
   getDetailByServerId(
     serverId: number,
@@ -127,7 +128,7 @@ export function createHousesRepository(db: SqlExecutor): HousesRepository {
       const rows = await db.getAllAsync<{ server_id: number }>(
         `SELECT houses.server_id FROM houses
          LEFT JOIN house_tariffs ON house_tariffs.house_local_id = houses.local_id
-         WHERE houses.server_id IS NOT NULL AND house_tariffs.open_ended IS NULL;`,
+         WHERE houses.server_id IS NOT NULL AND houses.dirty = 0 AND house_tariffs.open_ended IS NULL;`,
         [],
       );
       return rows.map((r) => r.server_id);

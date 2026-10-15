@@ -1,4 +1,10 @@
-import { pullHouses, pullOrganizationsAndEmployees, pullSync, resolveConflicts } from './pullSync';
+import {
+  backfillUnknownTariffKinds,
+  pullHouses,
+  pullOrganizationsAndEmployees,
+  pullSync,
+  resolveConflicts,
+} from './pullSync';
 import { cleanupStaleFiles } from './fileCache';
 import type { HousesRepository } from '@/db/repositories/housesRepository';
 import type { OrganizationsRepository } from '@/db/repositories/organizationsRepository';
@@ -83,6 +89,23 @@ function createFakeDb(pendingOps: FakePendingOp[]): SqlExecutor & { deletedIds: 
     },
     deletedIds,
   };
+}
+
+// A db whose pending DELETEs (joined with entity_server_ids) resolve to the
+// given server ids per entity type.
+function createFakeDbWithPendingDeletes(
+  serverIdsByType: Partial<Record<EntityRef['type'], number[]>>,
+): SqlExecutor & { deletedIds: number[] } {
+  const db = createFakeDb([]);
+  const baseGetAllAsync = db.getAllAsync;
+  db.getAllAsync = async <T,>(sql: string, params?: unknown[]): Promise<T[]> => {
+    if (sql.includes('JOIN entity_server_ids')) {
+      const [type] = (params ?? []) as [EntityRef['type']];
+      return (serverIdsByType[type] ?? []).map((server_id) => ({ server_id })) as T[];
+    }
+    return baseGetAllAsync<T>(sql, params ?? []);
+  };
+  return db;
 }
 
 function buildFetchJson(
@@ -183,41 +206,31 @@ describe('pullHouses', () => {
     expect(housesRepo.upserted.map((h) => h.id)).toEqual([1]);
   });
 
-  it('refetches an unchanged house whose tariff open_ended flag is still unknown', async () => {
-    const localHouses: LocalHouse[] = [
-      { id: 1, updated_at: '2026-01-01T00:00:00Z', local_id: 'srv:1' } as LocalHouse,
-      { id: 2, updated_at: '2026-01-01T00:00:00Z', local_id: 'srv:2' } as LocalHouse,
-    ];
-    const housesRepo = createFakeHousesRepository(localHouses);
-    housesRepo.getServerIdsWithUnknownTariffKind = async () => [1];
-    const db = createFakeDb([]);
-    const fetchJson = buildFetchJson({
-      '/houses?per_page=100&page=1': {
-        data: [
-          { id: 1, updated_at: '2026-01-01T00:00:00Z' },
-          { id: 2, updated_at: '2026-01-01T00:00:00Z' },
-        ],
-        meta: { current_page: 1, last_page: 1 },
-      },
-      '/houses/1': { id: 1, updated_at: '2026-01-01T00:00:00Z' },
-    });
-
-    await pullHouses({ fetchJson, housesRepo, db });
-
-    expect(housesRepo.upserted.map((h) => h.id)).toEqual([1]);
-  });
-
-  it('does NOT refetch a dirty house even when its tariff open_ended flag is unknown', async () => {
+  it('does NOT refetch an unchanged house just because its tariff open_ended flag is unknown (that is the post-push backfill\'s job)', async () => {
     const localHouses: LocalHouse[] = [
       { id: 1, updated_at: '2026-01-01T00:00:00Z', local_id: 'srv:1' } as LocalHouse,
     ];
     const housesRepo = createFakeHousesRepository(localHouses);
-    housesRepo.getDirtyFlagsByServerId = async () => [{ server_id: 1, dirty: 1 }];
     housesRepo.getServerIdsWithUnknownTariffKind = async () => [1];
     const db = createFakeDb([]);
     const fetchJson = buildFetchJson({
       '/houses?per_page=100&page=1': {
         data: [{ id: 1, updated_at: '2026-01-01T00:00:00Z' }],
+        meta: { current_page: 1, last_page: 1 },
+      },
+    });
+
+    await pullHouses({ fetchJson, housesRepo, db });
+
+    expect(housesRepo.upserted).toHaveLength(0);
+  });
+
+  it('does NOT re-download a house deleted locally whose DELETE has not been sent yet', async () => {
+    const housesRepo = createFakeHousesRepository([]);
+    const db = createFakeDbWithPendingDeletes({ house: [42] });
+    const fetchJson = buildFetchJson({
+      '/houses?per_page=100&page=1': {
+        data: [{ id: 42, updated_at: '2026-02-01T00:00:00Z' }],
         meta: { current_page: 1, last_page: 1 },
       },
     });
@@ -419,6 +432,70 @@ describe('pullHouses', () => {
 });
 
 type LocalHouseSummary = House & { local_id: string; date_maintenance_to?: string | null };
+
+describe('backfillUnknownTariffKinds', () => {
+  function dbWithDirtyFlags(dirtyByServerId: Record<number, number>) {
+    const db = createFakeDb([]);
+    db.getFirstAsync = async <T,>(sql: string, params?: unknown[]): Promise<T | null> => {
+      if (sql.includes('SELECT dirty FROM houses')) {
+        const [serverId] = (params ?? []) as [number];
+        return { dirty: dirtyByServerId[serverId] ?? 0 } as T;
+      }
+      return null;
+    };
+    return db;
+  }
+
+  it('refetches and upserts only one batch, and reports whether more remain', async () => {
+    const housesRepo = createFakeHousesRepository([]);
+    housesRepo.getServerIdsWithUnknownTariffKind = async () => [1, 2, 3];
+    const fetchJson = buildFetchJson({
+      '/houses/1': { id: 1 },
+      '/houses/2': { id: 2 },
+    });
+
+    const result = await backfillUnknownTariffKinds(
+      { fetchJson, housesRepo, db: dbWithDirtyFlags({}) },
+      2,
+    );
+
+    expect(housesRepo.upserted.map((h) => h.id).sort()).toEqual([1, 2]);
+    expect(result).toEqual({ attempted: 2, upserted: 2, hasMore: true });
+  });
+
+  it('skips a house that became dirty while its detail was being fetched', async () => {
+    const housesRepo = createFakeHousesRepository([]);
+    housesRepo.getServerIdsWithUnknownTariffKind = async () => [1, 2];
+    const fetchJson = buildFetchJson({
+      '/houses/1': { id: 1 },
+      '/houses/2': { id: 2 },
+    });
+
+    const result = await backfillUnknownTariffKinds(
+      { fetchJson, housesRepo, db: dbWithDirtyFlags({ 2: 1 }) },
+      100,
+    );
+
+    expect(housesRepo.upserted.map((h) => h.id)).toEqual([1]);
+    expect(result).toEqual({ attempted: 2, upserted: 1, hasMore: false });
+  });
+
+  it('does not throw when some fetches fail — the rest are still upserted', async () => {
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const housesRepo = createFakeHousesRepository([]);
+    housesRepo.getServerIdsWithUnknownTariffKind = async () => [1, 2];
+    const fetchJson = buildFetchJson({ '/houses/2': { id: 2 } }); // /houses/1 throws
+
+    const result = await backfillUnknownTariffKinds(
+      { fetchJson, housesRepo, db: dbWithDirtyFlags({}) },
+      100,
+    );
+
+    expect(housesRepo.upserted.map((h) => h.id)).toEqual([2]);
+    expect(result).toEqual({ attempted: 2, upserted: 1, hasMore: false });
+    warnSpy.mockRestore();
+  });
+});
 
 function createFakeHousesRepositoryWithSummaries(
   summaries: LocalHouseSummary[],
@@ -726,6 +803,27 @@ describe('pullOrganizationsAndEmployees', () => {
 
     expect(organizationsRepo.upserted).toEqual([]);
     expect(organizationsRepo.replaceEmployeesCalls).toEqual([]);
+  });
+
+  it('does NOT re-download an organization, or an employee, deleted locally whose DELETE has not been sent yet', async () => {
+    const localOrgs: LocalOrganization[] = [
+      { id: 1, name: 'Acme', local_id: 'srv:1', dirty: 0 },
+    ];
+    const organizationsRepo = createFakeOrganizationsRepository(localOrgs);
+    const db = createFakeDbWithPendingDeletes({ organization: [2], employee: [11] });
+    const detail = { id: 1, name: 'Acme' } as OrganizationDetailed;
+    const kept: Employee = { id: 10, organization_id: 1, full_name: 'John', position: 'Plumber', phone: '1', note: null };
+    const deleted: Employee = { id: 11, organization_id: 1, full_name: 'Ann', position: 'Plumber', phone: '2', note: null };
+    const fetchJson = buildFetchJson({
+      '/organizations': [{ id: 1, name: 'Acme' }, { id: 2, name: 'Deleted locally' }],
+      '/organizations/1': detail,
+      '/organizations/1/employees': [kept, deleted],
+    });
+
+    await pullOrganizationsAndEmployees({ fetchJson, organizationsRepo, db });
+
+    expect(organizationsRepo.upserted.map((o) => o.id)).toEqual([1]);
+    expect(organizationsRepo.replaceEmployeesCalls[0].employees).toEqual([kept]);
   });
 
   it('removes a local organization missing from the server list when no pending op references it', async () => {

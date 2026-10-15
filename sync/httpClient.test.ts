@@ -19,7 +19,24 @@ describe('apiGetJson', () => {
     expect(result).toEqual({ id: 1 });
     expect(global.fetch).toHaveBeenCalledWith('https://api.test/houses', {
       headers: { Authorization: 'Bearer token123' },
+      signal: expect.any(AbortSignal),
     });
+  });
+
+  it('aborts a request that never settles and reports it as a network error', async () => {
+    jest.useFakeTimers();
+    global.fetch = jest.fn(
+      (_url: string, init: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () => reject(new Error('Aborted')));
+        }),
+    ) as unknown as typeof fetch;
+
+    const pending = apiGetJson('https://api.test/houses', 'token123');
+    const assertion = expect(pending).rejects.toThrow(/Сетевая ошибка.*timeout/);
+    await jest.advanceTimersByTimeAsync(30_000);
+    await assertion;
+    jest.useRealTimers();
   });
 
   it('throws ApiRequestError carrying the status code on a non-2xx response', async () => {
@@ -75,7 +92,25 @@ describe('apiSendJson', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer token123' },
       body: JSON.stringify({ a: 1 }),
+      signal: expect.any(AbortSignal),
     });
+  });
+
+  it('returns kind "network" when a send never settles within the timeout', async () => {
+    jest.useFakeTimers();
+    global.fetch = jest.fn(
+      (_url: string, init: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () => reject(new Error('Aborted')));
+        }),
+    ) as unknown as typeof fetch;
+
+    const pending = apiSendJson('PUT', 'https://x/houses/1', 'token', { a: 1 });
+    await jest.advanceTimersByTimeAsync(60_000);
+    const result = await pending;
+    jest.useRealTimers();
+
+    expect(result).toMatchObject({ ok: false, kind: 'network' });
   });
 
   it('treats a malformed 2xx body as ok:true with undefined data', async () => {

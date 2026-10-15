@@ -3,6 +3,7 @@ import { getDb } from '@/db/client';
 import type { SqlExecutor, EntityRef } from '@/db/repositories/types';
 import { pushQueue } from './pushQueue';
 import { refreshCounts } from './syncStatus';
+import { snapshotEntityServerId } from './entityRefs';
 
 export interface QueueOperationParams {
   primaryEntity: EntityRef;
@@ -25,6 +26,13 @@ export async function queueOperation(params: QueueOperationParams): Promise<void
   const db = await getDb();
 
   await db.withTransactionAsync(async () => {
+    // A DELETE's applyLocally removes the entity's row, and with it the only
+    // local record of its server_id — keep that mapping so pushQueue can
+    // still address the entity on the server.
+    if (params.method === 'DELETE') {
+      await snapshotEntityServerId(db, params.primaryEntity.type, params.primaryEntity.localId);
+    }
+
     await params.applyLocally(db);
 
     await db.runAsync(

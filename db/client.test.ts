@@ -2,17 +2,30 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { runMigrations } from './client';
 
-function createFakeDb(initialVersion: number) {
+// withTransactionAsync mirrors SQLite's rollback: user_version changes made
+// inside a task that throws are discarded, like the real PRAGMA in a
+// rolled-back transaction.
+function createFakeDb(initialVersion: number, failingSql?: string) {
   let userVersion = initialVersion;
   const executedSql: string[] = [];
 
   const db = {
     execAsync: jest.fn(async (sql: string) => {
+      if (sql === failingSql) throw new Error('killed mid-migration');
       executedSql.push(sql);
       const match = sql.match(/PRAGMA user_version\s*=\s*(\d+)/);
       if (match) userVersion = parseInt(match[1], 10);
     }),
     getFirstAsync: jest.fn(async () => ({ user_version: userVersion })),
+    withTransactionAsync: jest.fn(async (task: () => Promise<void>) => {
+      const versionBefore = userVersion;
+      try {
+        await task();
+      } catch (error) {
+        userVersion = versionBefore;
+        throw error;
+      }
+    }),
   } as unknown as SQLiteDatabase;
 
   return { db, executedSql, getVersion: () => userVersion };
@@ -59,6 +72,30 @@ describe('runMigrations', () => {
     expect(indexB).toBeGreaterThan(indexA);
     expect(getVersion()).toBe(2);
   });
+
+  it('runs each migration and its user_version bump in one transaction', async () => {
+    const { db } = createFakeDb(0);
+
+    await runMigrations(db, [
+      { version: 1, sql: 'CREATE TABLE a (id INTEGER);' },
+      { version: 2, sql: 'CREATE TABLE b (id INTEGER);' },
+    ]);
+
+    expect(db.withTransactionAsync).toHaveBeenCalledTimes(2);
+  });
+
+  it('leaves user_version at the last fully applied migration when a later one fails, so it re-runs next launch', async () => {
+    const { db, getVersion } = createFakeDb(0, 'ALTER TABLE a ADD COLUMN x INTEGER;');
+
+    await expect(
+      runMigrations(db, [
+        { version: 1, sql: 'CREATE TABLE a (id INTEGER);' },
+        { version: 2, sql: 'ALTER TABLE a ADD COLUMN x INTEGER;' },
+      ]),
+    ).rejects.toThrow('killed mid-migration');
+
+    expect(getVersion()).toBe(1);
+  });
 });
 
 describe('clearAllLocalData', () => {
@@ -76,7 +113,11 @@ describe('clearAllLocalData', () => {
       // Reports migrations as already applied (matches MIGRATIONS' current
       // max version) so runMigrations (invoked internally by getDb) is a
       // no-op and doesn't run real DDL against the fake db.
-      getFirstAsync: jest.fn(async () => ({ user_version: 1 })),
+      getFirstAsync: jest.fn(async () => ({
+        user_version: Math.max(
+          ...(require('./migrations').MIGRATIONS as { version: number }[]).map((m) => m.version),
+        ),
+      })),
       runAsync: jest.fn(async (sql: string, params: unknown[]) => {
         runAsyncCalls.push({ sql, params });
         return { changes: 0, lastInsertRowId: 0 };
@@ -115,18 +156,22 @@ describe('clearAllLocalData', () => {
     // real execution order, defeating the entire point of this test.
     const executionOrder = [...deletedTables];
 
-    // All 11 tables from db/migrations/001_initial.ts must be cleared. Order
-    // doesn't matter for this membership check, so sorting a copy is fine here.
+    // All 11 tables from db/migrations/001_initial.ts must be cleared, plus
+    // the queue (002) and the id map (004) — a previous user's unsent edits
+    // must never go out under the next user's token. Order doesn't matter
+    // for this membership check, so sorting a copy is fine here.
     expect([...deletedTables].sort()).toEqual(
       [
         'address_types',
         'branches',
         'employees',
+        'entity_server_ids',
         'except_service_times',
         'house_files',
         'house_tariffs',
         'houses',
         'organizations',
+        'pending_operations',
         'resource_organizations',
         'schedules',
         'sync_meta',

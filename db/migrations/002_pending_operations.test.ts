@@ -14,6 +14,9 @@ function createFakeDb(initialVersion: number) {
       if (match) userVersion = parseInt(match[1], 10);
     }),
     getFirstAsync: jest.fn(async () => ({ user_version: userVersion })),
+    withTransactionAsync: jest.fn(async (task: () => Promise<void>) => {
+      await task();
+    }),
   } as unknown as SQLiteDatabase;
 
   return { db, executedSql, getVersion: () => userVersion };

@@ -1,10 +1,11 @@
 import React from 'react';
-import { StyleSheet, TouchableOpacity, View } from 'react-native';
+import { Alert, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { GeistText } from '@/components/GeistText';
 import { UserPopover } from './UserPopover';
 import { useUser } from '@/context/currentUser';
+import { getSyncStatus } from '@/sync/syncStatus';
 
 interface PageHeaderProps {
   title: string;
@@ -27,9 +28,25 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
   const [showUserPopover, setShowUserPopover] = React.useState(false);
   const insets = useSafeAreaInsets();
 
-  const handleLogout = async () => {
+  const handleLogout = () => {
     setShowUserPopover(false);
-    await logout();
+
+    // Logout wipes all local data, including edits not yet sent to the
+    // server — make sure that's a deliberate choice.
+    const { pendingCount, failedCount } = getSyncStatus();
+    const unsent = pendingCount + failedCount;
+    if (unsent === 0) {
+      logout();
+      return;
+    }
+    Alert.alert(
+      'Есть неотправленные изменения',
+      `Изменений, ещё не отправленных на сервер: ${unsent}. Если выйти сейчас, они будут потеряны.`,
+      [
+        { text: 'Отмена', style: 'cancel' },
+        { text: 'Выйти', style: 'destructive', onPress: () => logout() },
+      ],
+    );
   };
 
   return (

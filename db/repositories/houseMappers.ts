@@ -174,6 +174,7 @@ export function mapHouseDetailRow(
       ) as string,
       rate: tariffRow.rate === 1,
       sum_rate: tariffRow.sum_rate,
+      open_ended: tariffRow.open_ended === 1,
     },
     barrier: row.barrier === 1,
     basement: row.basement === 1,
