@@ -44,10 +44,65 @@ async function fetchWithTimeout(
   }
 }
 
+// The API sits behind Laravel's throttle middleware (300 requests per window,
+// see its X-RateLimit-* headers), and the initial download alone is ~10k
+// detail requests with several in flight at once — the limit is hit within
+// seconds. The throttle rejects a request before its route runs, so a 429
+// means nothing was processed and waiting it out and resending is safe for
+// any method. The cooldown is shared module-wide: once one request sees a
+// 429, every other request waits too instead of each spending a round-trip
+// on a guaranteed 429. Retries are capped so the shared sync lock held by a
+// cycle awaiting this can't be held indefinitely (same concern as the
+// timeouts above).
+const MAX_RATE_LIMIT_RETRIES = 5;
+const DEFAULT_RETRY_AFTER_MS = 60_000;
+const MIN_RETRY_AFTER_MS = 1_000;
+const MAX_RETRY_AFTER_MS = 120_000;
+
+let rateLimitedUntil = 0;
+
+export function __resetRateLimitForTests(): void {
+  rateLimitedUntil = 0;
+}
+
+// Retry-After is either delay-seconds or an HTTP date (RFC 9110 §10.2.3).
+function parseRetryAfterMs(header: string | null): number {
+  let ms = DEFAULT_RETRY_AFTER_MS;
+  if (header) {
+    const seconds = Number(header);
+    const date = Date.parse(header);
+    if (Number.isFinite(seconds)) ms = seconds * 1000;
+    else if (!Number.isNaN(date)) ms = date - Date.now();
+  }
+  return Math.min(Math.max(ms, MIN_RETRY_AFTER_MS), MAX_RETRY_AFTER_MS);
+}
+
+async function waitForRateLimitCooldown(): Promise<void> {
+  while (rateLimitedUntil > Date.now()) {
+    await new Promise((resolve) => setTimeout(resolve, rateLimitedUntil - Date.now()));
+  }
+}
+
+async function fetchRespectingRateLimit(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+): Promise<Response> {
+  for (let attempt = 0; ; attempt++) {
+    await waitForRateLimitCooldown();
+    const response = await fetchWithTimeout(url, init, timeoutMs);
+    if (response.status !== 429 || attempt >= MAX_RATE_LIMIT_RETRIES) return response;
+    rateLimitedUntil = Math.max(
+      rateLimitedUntil,
+      Date.now() + parseRetryAfterMs(response.headers.get('Retry-After')),
+    );
+  }
+}
+
 export async function apiGetJson<T>(url: string, token: string): Promise<T> {
   let response: Response;
   try {
-    response = await fetchWithTimeout(
+    response = await fetchRespectingRateLimit(
       url,
       { headers: { Authorization: `Bearer ${token}` } },
       GET_TIMEOUT_MS,
@@ -77,7 +132,7 @@ export async function apiSendJson<T>(
 ): Promise<ApiSendResult<T>> {
   let response: Response;
   try {
-    response = await fetchWithTimeout(
+    response = await fetchRespectingRateLimit(
       url,
       {
         method,

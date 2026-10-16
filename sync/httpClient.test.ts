@@ -1,10 +1,27 @@
-import { apiGetJson, apiSendJson } from './httpClient';
+import { apiGetJson, apiSendJson, __resetRateLimitForTests } from './httpClient';
+
+function rateLimitedResponse(retryAfter: string | null) {
+  return {
+    ok: false,
+    status: 429,
+    headers: { get: (name: string) => (name === 'Retry-After' ? retryAfter : null) },
+  };
+}
+
+function okResponse(body: unknown) {
+  return { ok: true, status: 200, json: async () => body };
+}
+
+beforeEach(() => {
+  __resetRateLimitForTests();
+});
 
 describe('apiGetJson', () => {
   const originalFetch = global.fetch;
 
   afterEach(() => {
     global.fetch = originalFetch;
+    jest.useRealTimers();
   });
 
   it('returns parsed JSON on a 2xx response with the auth header set', async () => {
@@ -57,6 +74,66 @@ describe('apiGetJson', () => {
     await expect(apiGetJson('https://api.test/houses', 'token123')).rejects.toThrow(
       /Сетевая ошибка/,
     );
+  });
+
+  it('waits out Retry-After on a 429 and resends instead of failing', async () => {
+    jest.useFakeTimers();
+    global.fetch = jest
+      .fn()
+      .mockResolvedValueOnce(rateLimitedResponse('5'))
+      .mockResolvedValue(okResponse({ id: 1 })) as unknown as typeof fetch;
+
+    const pending = apiGetJson<{ id: number }>('https://api.test/houses/1', 'token');
+    await jest.advanceTimersByTimeAsync(4_999);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(1);
+
+    await expect(pending).resolves.toEqual({ id: 1 });
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('holds back other requests during a cooldown instead of letting them hit the limit too', async () => {
+    jest.useFakeTimers();
+    global.fetch = jest
+      .fn()
+      .mockResolvedValueOnce(rateLimitedResponse('5'))
+      .mockResolvedValue(okResponse({ id: 1 })) as unknown as typeof fetch;
+
+    const first = apiGetJson('https://api.test/houses/1', 'token');
+    await jest.advanceTimersByTimeAsync(0);
+    const second = apiGetJson('https://api.test/houses/2', 'token');
+    await jest.advanceTimersByTimeAsync(1_000);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+
+    await jest.advanceTimersByTimeAsync(4_000);
+    await Promise.all([first, second]);
+    expect(global.fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it('falls back to a 60s wait when a 429 carries no Retry-After', async () => {
+    jest.useFakeTimers();
+    global.fetch = jest
+      .fn()
+      .mockResolvedValueOnce(rateLimitedResponse(null))
+      .mockResolvedValue(okResponse({ id: 1 })) as unknown as typeof fetch;
+
+    const pending = apiGetJson('https://api.test/houses/1', 'token');
+    await jest.advanceTimersByTimeAsync(59_999);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(1);
+
+    await expect(pending).resolves.toEqual({ id: 1 });
+  });
+
+  it('gives up with the 429 status after a bounded number of retries', async () => {
+    jest.useFakeTimers();
+    global.fetch = jest.fn().mockResolvedValue(rateLimitedResponse('1')) as unknown as typeof fetch;
+
+    const pending = apiGetJson('https://api.test/houses/1', 'token');
+    const assertion = expect(pending).rejects.toMatchObject({ status: 429 });
+    await jest.advanceTimersByTimeAsync(60_000);
+    await assertion;
+    expect(global.fetch).toHaveBeenCalledTimes(6);
   });
 });
 
@@ -183,5 +260,21 @@ describe('apiSendJson', () => {
     const result = await apiSendJson('DELETE', 'https://x/houses/1', 'token', undefined);
 
     expect((result as any).kind).toBe('network');
+  });
+
+  it('resends after a 429 cooldown, since the throttle rejected it before it was processed', async () => {
+    jest.useFakeTimers();
+    global.fetch = jest
+      .fn()
+      .mockResolvedValueOnce(rateLimitedResponse('2'))
+      .mockResolvedValue(okResponse({ id: 1 })) as unknown as typeof fetch;
+
+    const pending = apiSendJson('PUT', 'https://x/houses/1', 'token', { a: 1 });
+    await jest.advanceTimersByTimeAsync(2_000);
+    const result = await pending;
+    jest.useRealTimers();
+
+    expect(result).toEqual({ ok: true, data: { id: 1 } });
+    expect(global.fetch).toHaveBeenCalledTimes(2);
   });
 });

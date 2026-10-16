@@ -342,6 +342,49 @@ describe('runInitialDownload', () => {
     expect(sawOverlappingWrites).toBe(false);
     expect(housesRepo.upserted).toHaveLength(4);
   });
+
+  it('on a retry, skips houses a failed attempt already stored at the current updated_at', async () => {
+    const housesRepo = createFakeHousesRepository();
+    housesRepo.getAllSummaries = async () =>
+      [
+        { id: 1, updated_at: '2026-10-01' },
+        { id: 2, updated_at: '2026-09-01' },
+      ] as Awaited<ReturnType<HousesRepository['getAllSummaries']>>;
+
+    const { deps, callOrder } = buildDeps(
+      {
+        '/branches': [],
+        '/schedules': [],
+        '/address-types': [],
+        '/resource-organizations': [],
+        '/organizations': [],
+        '/houses?per_page=100&page=1': {
+          data: [
+            { id: 1, updated_at: '2026-10-01' },
+            { id: 2, updated_at: '2026-10-02' },
+            { id: 3, updated_at: '2026-10-03' },
+          ],
+          meta: { current_page: 1, last_page: 1 },
+        },
+        '/houses/2': { id: 2 },
+        '/houses/3': { id: 3 },
+      },
+      { housesRepository: housesRepo },
+    );
+
+    const progressEvents: DownloadProgress[] = [];
+    await runInitialDownload(deps, (p) => progressEvents.push(p));
+
+    expect(callOrder).not.toContain('/houses/1');
+    expect(housesRepo.upserted.map((h) => h.id).sort((a, b) => a - b)).toEqual([2, 3]);
+    const houseProgress = progressEvents.filter((p) => p.stage === 'houses');
+    expect(houseProgress[0]).toEqual({ stage: 'houses', completed: 1, total: 3 });
+    expect(houseProgress[houseProgress.length - 1]).toEqual({
+      stage: 'houses',
+      completed: 3,
+      total: 3,
+    });
+  });
 });
 
 describe('isInitialDownloadComplete', () => {

@@ -19,7 +19,8 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import ImageViewing from 'react-native-image-viewing';
-import { ensureFileCached, createLiveFileCacheDeps } from '@/sync/fileCache';
+import { ensureFileCached } from '@/sync/fileCache';
+import { createLiveFileCacheDeps } from '@/sync/liveFileCacheDeps';
 import { resolveOpenableUri } from '@/lib/openFile';
 
 const VideoModal = ({

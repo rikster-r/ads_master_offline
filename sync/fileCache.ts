@@ -1,6 +1,9 @@
 import { Directory, File, Paths } from 'expo-file-system';
-import { getDb } from '@/db/client';
-import { createHousesRepository } from '@/db/repositories/housesRepository';
+
+// Deliberately free of DB imports: db/repositories/housesRepository.ts
+// imports cleanupStaleFiles from here, so wiring in the houses repository
+// would make a require cycle. The DB-backed live deps live in
+// sync/liveFileCacheDeps.ts instead.
 
 const CACHE_ROOT = 'house-files';
 
@@ -50,7 +53,7 @@ export async function cleanupStaleFiles(
   }
 }
 
-function realFileExists(localPath: string): boolean {
+export function realFileExists(localPath: string): boolean {
   return new File(localPath).exists;
 }
 
@@ -58,7 +61,7 @@ function realDeleteFile(localPath: string): void {
   new File(localPath).delete();
 }
 
-async function realDownloadFile(fileServerId: number, remoteUrl: string): Promise<string> {
+export async function realDownloadFile(fileServerId: number, remoteUrl: string): Promise<string> {
   // idempotent: true on both create() calls below — without it,
   // Directory.create() throws if the target already exists (silently
   // accepted only when idempotent is set; see expo-file-system's
@@ -81,15 +84,4 @@ async function realDownloadFile(fileServerId: number, remoteUrl: string): Promis
 
   const downloaded = await File.downloadFileAsync(remoteUrl, dir, { idempotent: true });
   return downloaded.uri;
-}
-
-export async function createLiveFileCacheDeps(): Promise<FileCacheDeps> {
-  const db = await getDb();
-  const housesRepo = createHousesRepository(db);
-  return {
-    fileExists: realFileExists,
-    downloadFile: realDownloadFile,
-    setFileLocalPath: (fileServerId, localPath) =>
-      housesRepo.setFileLocalPath(fileServerId, localPath),
-  };
 }

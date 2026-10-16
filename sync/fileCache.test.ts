@@ -1,7 +1,7 @@
 import {
   cleanupStaleFiles,
   ensureFileCached,
-  createLiveFileCacheDeps,
+  realDownloadFile,
   FileCacheDeps,
 } from './fileCache';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -10,11 +10,6 @@ const mockExpoFileSystem = require('expo-file-system') as {
   __mockSetForceStaleExists: (value: boolean) => void;
   File: { downloadFileAsync: jest.Mock };
 };
-
-jest.mock('@/db/client', () => ({ getDb: jest.fn().mockResolvedValue({}) }));
-jest.mock('@/db/repositories/housesRepository', () => ({
-  createHousesRepository: jest.fn().mockReturnValue({ setFileLocalPath: jest.fn() }),
-}));
 
 // Defined entirely inside the factory (not referencing outer declarations)
 // so it's fully self-contained regardless of when jest.mock's hoisting
@@ -80,7 +75,7 @@ function createDeps(overrides: Partial<FileCacheDeps> = {}) {
   };
 }
 
-describe("createLiveFileCacheDeps's real downloadFile", () => {
+describe('realDownloadFile', () => {
   beforeEach(() => {
     mockExpoFileSystem.__mockCreatedPaths.clear();
     mockExpoFileSystem.__mockSetForceStaleExists(false);
@@ -102,10 +97,8 @@ describe("createLiveFileCacheDeps's real downloadFile", () => {
     mockExpoFileSystem.__mockCreatedPaths.add('file:///fake/document/house-files/900');
     mockExpoFileSystem.__mockSetForceStaleExists(true);
 
-    const deps = await createLiveFileCacheDeps();
-
     await expect(
-      deps.downloadFile(900, 'https://ads.example.com/files/900'),
+      realDownloadFile(900, 'https://ads.example.com/files/900'),
     ).resolves.toBeDefined();
     expect(mockExpoFileSystem.File.downloadFileAsync).toHaveBeenCalledTimes(1);
   });

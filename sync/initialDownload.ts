@@ -109,12 +109,26 @@ export async function runInitialDownload(
     });
   }
 
-  const houseSummaries = await fetchAllHouseSummaries(deps.fetchJson);
-  onProgress({ stage: 'houses', completed: 0, total: houseSummaries.length });
+  // A failed attempt (network drop, app killed) leaves the houses it already
+  // stored in place, and at the server's rate limit (see sync/httpClient.ts)
+  // ~10k detail fetches take over half an hour — so a retry skips houses
+  // already stored at the server's current updated_at rather than starting
+  // over. Nothing local can be dirty yet: edits need a completed download.
+  const [houseSummaries, storedHouses] = await Promise.all([
+    fetchAllHouseSummaries(deps.fetchJson),
+    deps.housesRepository.getAllSummaries(),
+  ]);
+  const storedUpdatedAt = new Map(storedHouses.map((h) => [h.id, h.updated_at]));
+  const housesToFetch = houseSummaries.filter(
+    (summary) =>
+      !storedUpdatedAt.has(summary.id) || storedUpdatedAt.get(summary.id) !== summary.updated_at,
+  );
+  const alreadyStored = houseSummaries.length - housesToFetch.length;
+  onProgress({ stage: 'houses', completed: alreadyStored, total: houseSummaries.length });
   {
     const writeLock = createMutex();
-    let completed = 0;
-    await mapWithConcurrency(houseSummaries, FETCH_CONCURRENCY, async (summary) => {
+    let completed = alreadyStored;
+    await mapWithConcurrency(housesToFetch, FETCH_CONCURRENCY, async (summary) => {
       const detail = await deps.fetchJson<HouseDetailed>(`/houses/${summary.id}`);
       await writeLock(() => deps.housesRepository.upsertFromServer(detail));
       completed++;
