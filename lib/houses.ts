@@ -3,14 +3,11 @@ import { moscowCalendarDay, parseMoscowDateTime } from '@/utils/dates';
 const ruCollator = new Intl.Collator('ru', { sensitivity: 'base' });
 
 // A house's maintenance contract counts as active if its end date hasn't
-// passed yet — except the backend also emits date_maintenance_from ===
-// date_maintenance_to === "today" for freshly-created/open-ended contracts,
-// which must still count as active even after that exact clock time has
-// passed today (mirrors utils/dates.ts's isMaintenanceEndOpenEnded, but
-// compared against the Moscow calendar day rather than the device's).
-// Locally stored open-ended tariffs are re-emitted as "today" by
-// houseMappers.ts (see db/migrations/003_tariff_open_ended.ts), so this
-// check works the same offline as against the live API.
+// passed yet. Open-ended contracts (no end date, see
+// db/migrations/005_tariff_open_ended_null.ts) are re-emitted as "now" by
+// houseMappers.ts, so an end date on the current Moscow calendar day counts
+// as active even once that exact clock time has passed. No date at all means
+// the house has no tariff.
 export const isHouseTariffActive = (dateMaintenanceTo: string | null): boolean => {
   const end = parseMoscowDateTime(dateMaintenanceTo ?? '');
   if (!end) return false;

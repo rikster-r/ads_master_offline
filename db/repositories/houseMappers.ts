@@ -1,4 +1,4 @@
-import { formatMoscowDateTime, moscowCalendarDay, parseMoscowDateTime } from '@/utils/dates';
+import { formatMoscowDateTime } from '@/utils/dates';
 
 export interface HouseListRow {
   local_id: string;
@@ -59,8 +59,8 @@ export interface HouseTariffRow {
 }
 
 // Open-ended tariffs (db/migrations/003_tariff_open_ended.ts) read back as
-// "now", exactly like the live API emits them, so every consumer (the list's
-// active filter, ViewInfo/EditInfo) keeps behaving as it does online.
+// "now", so every consumer (the list's active filter, ViewInfo/EditInfo)
+// treats them as running through today, every day.
 function resolveMaintenanceTo(
   storedTo: string | null,
   openEnded: number | null | undefined,
@@ -68,11 +68,12 @@ function resolveMaintenanceTo(
   return openEnded === 1 ? formatMoscowDateTime(new Date()) : storedTo;
 }
 
-// True when the server's date_maintenance_to falls on the Moscow calendar day
-// the response was received — the backend's way of saying "no end date".
-export function isOpenEndedTariffTo(dateMaintenanceTo: string | null | undefined): boolean {
-  const end = parseMoscowDateTime(dateMaintenanceTo ?? '');
-  return end !== null && moscowCalendarDay(end) === moscowCalendarDay(new Date());
+// The backend returns date_maintenance_to: null for a contract without an end
+// date. A house with no tariff at all (house_tariff: null) is not open-ended.
+export function isOpenEndedTariff(
+  tariff: Pick<HouseTariff, 'date_maintenance_to'> | null | undefined,
+): boolean {
+  return tariff != null && !tariff.date_maintenance_to;
 }
 
 export interface ExceptServiceTimeRow {

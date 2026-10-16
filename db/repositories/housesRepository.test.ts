@@ -410,7 +410,7 @@ describe('createHousesRepository', () => {
     expect(db.runAsync).toHaveBeenCalledWith(
       expect.stringContaining('INSERT OR REPLACE INTO house_tariffs'),
       // branch_id: '3' (string, per API contract) must become 3 (number);
-      // rate: true must become 1; a real (not "today") end date → open_ended 0.
+      // rate: true must become 1; a real (non-null) end date → open_ended 0.
       ['srv:100', 55, 3, 'srv:7', '2026-01-01', '2026-12-31', 1, '150.00', 0],
     );
     expect(db.runAsync).toHaveBeenCalledWith(
@@ -437,6 +437,41 @@ describe('createHousesRepository', () => {
     );
     expect(deleteIndex).toBeGreaterThanOrEqual(0);
     expect(insertIndex).toBeGreaterThan(deleteIndex);
+  });
+
+  it('upsertFromServer marks a tariff with a null end date as open-ended, but not a house without any tariff', async () => {
+    const tariffInsertFor = async (houseTariff: unknown) => {
+      const db = createMockDb();
+      db.getFirstAsync.mockResolvedValue(null);
+      const repo = createHousesRepository(db);
+      await repo.upsertFromServer({
+        id: 1,
+        organization_id: null,
+        execpt_service_times: [],
+        house_tariff: houseTariff,
+        files: [],
+      } as unknown as HouseDetailed);
+      return db.runAsync.mock.calls.find(([sql]) =>
+        sql.startsWith('INSERT OR REPLACE INTO house_tariffs'),
+      )![1];
+    };
+
+    // Shape of a real /houses response for a contract without an end date.
+    const openEnded = await tariffInsertFor({
+      id: 9415,
+      house_id: 1,
+      branch_id: 1,
+      organization_id: 1,
+      date_maintenance_from: '01.01.2026 00:00',
+      date_maintenance_to: null,
+      rate: true,
+      sum_rate: 0,
+    });
+    expect(openEnded[5]).toBeNull();
+    expect(openEnded[8]).toBe(1);
+
+    const noTariff = await tariffInsertFor(null);
+    expect(noTariff[8]).toBe(0);
   });
 
   it('coerces every NOT NULL descriptive field that comes back null from the server, instead of violating its column constraint', async () => {

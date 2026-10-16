@@ -5,7 +5,7 @@ import {
   mapHouseSummaryRow,
   mapHouseDetailRow,
   houseDetailToRow,
-  isOpenEndedTariffTo,
+  isOpenEndedTariff,
   type HouseListRow,
   type HouseDetailRow,
   type HouseTariffRow,
@@ -230,7 +230,7 @@ export function createHousesRepository(db: SqlExecutor): HousesRepository {
             house.house_tariff?.date_maintenance_to ?? null,
             house.house_tariff?.rate ? 1 : 0,
             house.house_tariff?.sum_rate ?? null,
-            isOpenEndedTariffTo(house.house_tariff?.date_maintenance_to) ? 1 : 0,
+            isOpenEndedTariff(house.house_tariff) ? 1 : 0,
           ],
         );
 

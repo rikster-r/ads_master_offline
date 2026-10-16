@@ -532,7 +532,7 @@ const CreateHouseScreen = () => {
           );
 
           await db.runAsync(
-            'INSERT INTO house_tariffs (house_local_id, server_id, branch_id, organization_local_id, date_maintenance_from, date_maintenance_to, rate, sum_rate) VALUES (?, ?, ?, ?, ?, ?, ?, ?);',
+            'INSERT INTO house_tariffs (house_local_id, server_id, branch_id, organization_local_id, date_maintenance_from, date_maintenance_to, rate, sum_rate, open_ended) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);',
             [
               houseLocalId,
               null,
@@ -542,6 +542,7 @@ const CreateHouseScreen = () => {
               payload.info.houseTariff.date_maintenance_to,
               formData.info.houseTariff.rate ? 1 : 0,
               formData.info.houseTariff.sum_rate?.trim() || null,
+              payload.info.houseTariff.date_maintenance_to ? 0 : 1,
             ],
           );
         },

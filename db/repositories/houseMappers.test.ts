@@ -4,7 +4,7 @@ import {
   mapHouseSummaryRow,
   mapHouseDetailRow,
   houseDetailToRow,
-  isOpenEndedTariffTo,
+  isOpenEndedTariff,
   type HouseListRow,
   type HouseDetailRow,
 } from './houseMappers';
@@ -133,28 +133,19 @@ describe('mapHouseSummaryRow', () => {
   });
 });
 
-describe('isOpenEndedTariffTo', () => {
-  beforeEach(() => {
-    // 2026-10-16T22:30:00Z = 01:30 on 17.10 Moscow time.
-    jest.useFakeTimers().setSystemTime(new Date('2026-10-16T22:30:00Z'));
+describe('isOpenEndedTariff', () => {
+  it('is true for a tariff whose end date is null', () => {
+    expect(isOpenEndedTariff({ date_maintenance_to: null as unknown as string })).toBe(true);
   });
 
-  afterEach(() => {
-    jest.useRealTimers();
+  it('is false for a tariff with a real end date, including one ending today', () => {
+    expect(isOpenEndedTariff({ date_maintenance_to: '31.12.2026 23:59' })).toBe(false);
+    expect(isOpenEndedTariff({ date_maintenance_to: '16.10.2026 00:00' })).toBe(false);
   });
 
-  it('is true when the end date falls on the current Moscow calendar day', () => {
-    expect(isOpenEndedTariffTo('17.10.2026 01:29')).toBe(true);
-  });
-
-  it('is false for a real end date on another day', () => {
-    expect(isOpenEndedTariffTo('16.10.2026 23:00')).toBe(false);
-    expect(isOpenEndedTariffTo('31.12.2026 23:59')).toBe(false);
-  });
-
-  it('is false when there is no end date at all', () => {
-    expect(isOpenEndedTariffTo(null)).toBe(false);
-    expect(isOpenEndedTariffTo(undefined)).toBe(false);
+  it('is false when the house has no tariff at all', () => {
+    expect(isOpenEndedTariff(null)).toBe(false);
+    expect(isOpenEndedTariff(undefined)).toBe(false);
   });
 });
 

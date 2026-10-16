@@ -173,6 +173,6 @@ interface HouseTariff extends HouseTariffCreate {
   id: number;
   house_id: number;
   // Local-only (db/repositories/houseMappers.ts): the contract has no end
-  // date; date_maintenance_to then just carries "now", like the API emits it.
+  // date (the API sends null); date_maintenance_to then reads back as "now".
   open_ended?: boolean;
 }
