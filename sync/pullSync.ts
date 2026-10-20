@@ -7,6 +7,8 @@ import {
 } from '@/db/repositories/organizationsRepository';
 import {
   createSyncMetaRepository,
+  LAST_PULL_COMPLETED_KEY,
+  LAST_FULL_PULL_COMPLETED_KEY,
   type SyncMetaRepository,
 } from '@/db/repositories/syncMetaRepository';
 import {
@@ -22,20 +24,27 @@ import { mapWithConcurrency, createMutex } from './concurrency';
 
 // See sync/initialDownload.ts's FETCH_CONCURRENCY comment — same reasoning:
 // network round-trips dominate here, DB writes stay serialized via createMutex.
-const FETCH_CONCURRENCY = 8;
+const FETCH_CONCURRENCY = 4;
+
+// Every pull walks the whole house list (~10k houses), so the page size sets
+// how many requests that takes: 20 at 500 rather than 100 at 100. Should the
+// server cap per_page lower, meta.last_page reflects the cap and the loop
+// still covers every page.
+const HOUSES_PAGE_SIZE = 500;
 
 interface PaginatedHouses {
   data: House[];
   meta: { current_page: number; last_page: number };
 }
 
-async function fetchAllHouseSummaries(
+export async function fetchAllHouseSummaries(
   fetchJson: <T>(path: string) => Promise<T>,
 ): Promise<House[]> {
-  const first = await fetchJson<PaginatedHouses>('/houses?per_page=100&page=1');
+  const pagePath = (page: number) => `/houses?per_page=${HOUSES_PAGE_SIZE}&page=${page}`;
+  const first = await fetchJson<PaginatedHouses>(pagePath(1));
   const results = [...first.data];
   for (let page = 2; page <= first.meta.last_page; page++) {
-    const next = await fetchJson<PaginatedHouses>(`/houses?per_page=100&page=${page}`);
+    const next = await fetchJson<PaginatedHouses>(pagePath(page));
     results.push(...next.data);
   }
   return results;
@@ -198,11 +207,20 @@ export async function backfillUnknownTariffKinds(
 // pending op exists for it. This is the opposite of pullHouses above, where
 // updated_at lets Pull compare versions and houses are always removed when
 // missing from the server list regardless of pending ops.
-export async function pullOrganizationsAndEmployees(deps: {
-  fetchJson: <T>(path: string) => Promise<T>;
-  organizationsRepo: OrganizationsRepository;
-  db: SqlExecutor;
-}): Promise<void> {
+//
+// Refetching every organization costs two requests each, so it's only done
+// with refreshExisting (a full pull, see pullSync below). Otherwise only
+// organizations new to this device are fetched — houses pulled right after
+// may already reference them — and removals still apply, both from the one
+// list request.
+export async function pullOrganizationsAndEmployees(
+  deps: {
+    fetchJson: <T>(path: string) => Promise<T>;
+    organizationsRepo: OrganizationsRepository;
+    db: SqlExecutor;
+  },
+  { refreshExisting }: { refreshExisting: boolean } = { refreshExisting: true },
+): Promise<void> {
   const [summaries, localOrgs, pendingKeys, pendingOrgDeletes, pendingEmployeeDeletes] =
     await Promise.all([
       deps.fetchJson<Organization[]>('/organizations'),
@@ -232,6 +250,7 @@ export async function pullOrganizationsAndEmployees(deps: {
     .filter(
       ({ summary, local }) =>
         !pendingOrgDeletes.has(summary.id) &&
+        (refreshExisting || !local) &&
         !(local && (pendingKeys.has(`organization:${local.local_id}`) || local.dirty === 1)),
     );
 
@@ -339,25 +358,33 @@ export interface PullSyncDeps {
   onConflict: (message: string) => void;
 }
 
-const LAST_PULL_COMPLETED_KEY = 'last_pull_completed_at';
+// A full pull also refreshes the lookups and refetches every organization —
+// data that rarely changes and, for organizations, can't be checked for
+// changes — so sync/syncCycle.ts runs one far less often than a light pull.
+export async function pullSync(
+  deps: PullSyncDeps,
+  { full }: { full: boolean } = { full: true },
+): Promise<void> {
+  if (full) {
+    const [branches, schedules, addressTypes, resourceOrganizations] = await Promise.all([
+      deps.fetchJson<Branch[]>('/branches'),
+      deps.fetchJson<Schedule[]>('/schedules'),
+      deps.fetchJson<AddressType[]>('/address-types'),
+      deps.fetchJson<ResourceOrganization[]>('/resource-organizations'),
+    ]);
+    await deps.lookupRepositories.branches.replaceAll(branches);
+    await deps.lookupRepositories.schedules.replaceAll(schedules);
+    await deps.lookupRepositories.addressTypes.replaceAll(addressTypes);
+    await deps.lookupRepositories.resourceOrganizations.replaceAll(resourceOrganizations);
+  }
 
-export async function pullSync(deps: PullSyncDeps): Promise<void> {
-  const [branches, schedules, addressTypes, resourceOrganizations] = await Promise.all([
-    deps.fetchJson<Branch[]>('/branches'),
-    deps.fetchJson<Schedule[]>('/schedules'),
-    deps.fetchJson<AddressType[]>('/address-types'),
-    deps.fetchJson<ResourceOrganization[]>('/resource-organizations'),
-  ]);
-  await deps.lookupRepositories.branches.replaceAll(branches);
-  await deps.lookupRepositories.schedules.replaceAll(schedules);
-  await deps.lookupRepositories.addressTypes.replaceAll(addressTypes);
-  await deps.lookupRepositories.resourceOrganizations.replaceAll(resourceOrganizations);
-
-  await pullOrganizationsAndEmployees(deps);
+  await pullOrganizationsAndEmployees(deps, { refreshExisting: full });
   await pullHouses(deps);
   await resolveConflicts(deps);
 
-  await deps.syncMetaRepository.set(LAST_PULL_COMPLETED_KEY, new Date().toISOString());
+  const completedAt = new Date().toISOString();
+  await deps.syncMetaRepository.set(LAST_PULL_COMPLETED_KEY, completedAt);
+  if (full) await deps.syncMetaRepository.set(LAST_FULL_PULL_COMPLETED_KEY, completedAt);
 }
 
 export async function createPullSyncDeps(token: string): Promise<PullSyncDeps> {

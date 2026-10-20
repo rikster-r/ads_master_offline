@@ -61,8 +61,42 @@ const MAX_RETRY_AFTER_MS = 120_000;
 
 let rateLimitedUntil = 0;
 
+// The cooldown above only reacts once the limit is hit, and left alone a
+// download spends the whole minute's budget in its first ~30 seconds, then
+// sits out 429s for the rest — the server takes a burst of 300 requests every
+// minute. Instead, request starts are spread evenly across the window,
+// slightly under the limit, so the 429 path is only a fallback (e.g. another
+// client spending the same budget). Throughput is the same either way; the
+// limit caps it. Laravel reports the limit (X-RateLimit-Limit) but not the
+// window, which is its throttle middleware's usual one minute.
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const DEFAULT_RATE_LIMIT = 300;
+const RATE_LIMIT_HEADROOM = 0.9;
+
+let requestIntervalMs = paceFor(DEFAULT_RATE_LIMIT);
+let nextRequestSlotAt = 0;
+
+function paceFor(limit: number): number {
+  return RATE_LIMIT_WINDOW_MS / (limit * RATE_LIMIT_HEADROOM);
+}
+
 export function __resetRateLimitForTests(): void {
   rateLimitedUntil = 0;
+  requestIntervalMs = paceFor(DEFAULT_RATE_LIMIT);
+  nextRequestSlotAt = 0;
+}
+
+// Slots are claimed synchronously, so concurrent callers each get their own.
+async function waitForRequestSlot(): Promise<void> {
+  const now = Date.now();
+  const slot = Math.max(now, nextRequestSlotAt);
+  nextRequestSlotAt = slot + requestIntervalMs;
+  if (slot > now) await new Promise((resolve) => setTimeout(resolve, slot - now));
+}
+
+function learnRateLimit(response: Response): void {
+  const limit = Number(response.headers?.get('X-RateLimit-Limit'));
+  if (Number.isFinite(limit) && limit > 0) requestIntervalMs = paceFor(limit);
 }
 
 // Retry-After is either delay-seconds or an HTTP date (RFC 9110 §10.2.3).
@@ -90,7 +124,9 @@ async function fetchRespectingRateLimit(
 ): Promise<Response> {
   for (let attempt = 0; ; attempt++) {
     await waitForRateLimitCooldown();
+    await waitForRequestSlot();
     const response = await fetchWithTimeout(url, init, timeoutMs);
+    learnRateLimit(response);
     if (response.status !== 429 || attempt >= MAX_RATE_LIMIT_RETRIES) return response;
     rateLimitedUntil = Math.max(
       rateLimitedUntil,

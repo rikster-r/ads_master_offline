@@ -44,6 +44,23 @@ jest.mock('./syncStatus', () => ({
   refreshLastSyncedAt: jest.fn(),
 }));
 
+// lastRuns: sync_meta values, keyed like the real ones. Empty = never pulled,
+// so every pull is due.
+function makeDeps(
+  overrides: Record<string, unknown> = {},
+  lastRuns: Record<string, string> = {},
+): PullSyncDeps {
+  return {
+    syncMetaRepository: {
+      get: async (key: string) => lastRuns[key] ?? null,
+      set: async () => {},
+    },
+    ...overrides,
+  } as unknown as PullSyncDeps;
+}
+
+const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60 * 1000).toISOString();
+
 describe('syncCycle', () => {
   beforeEach(() => {
     jest.resetModules();
@@ -63,7 +80,7 @@ describe('syncCycle', () => {
 
     const { runSyncCycle } = require('./syncCycle');
 
-    const mockDeps = {} as PullSyncDeps;
+    const mockDeps = makeDeps();
     await runSyncCycle(mockDeps);
 
     expect(callOrder).toEqual(['pullSync', 'runPushQueuePass']);
@@ -78,10 +95,92 @@ describe('syncCycle', () => {
 
     const { runSyncCycle } = require('./syncCycle');
 
-    const mockDeps = { db: 'mock-db' } as unknown as PullSyncDeps;
+    const mockDeps = makeDeps({ db: 'mock-db' });
     await runSyncCycle(mockDeps);
 
-    expect(pullSync).toHaveBeenCalledWith(mockDeps);
+    expect(pullSync).toHaveBeenCalledWith(mockDeps, { full: true });
+  });
+
+  describe('pull spacing', () => {
+    function setup() {
+      const { pullSync, backfillUnknownTariffKinds } = require('./pullSync');
+      const { runPushQueuePass } = require('./pushQueue');
+      pullSync.mockImplementation(async () => {});
+      runPushQueuePass.mockImplementation(async () => {});
+      backfillUnknownTariffKinds.mockImplementation(async () => ({
+        attempted: 1,
+        upserted: 1,
+        hasMore: false,
+      }));
+      const { runSyncCycle } = require('./syncCycle');
+      return { runSyncCycle, pullSync, runPushQueuePass, backfillUnknownTariffKinds };
+    }
+
+    it('an automatic cycle soon after the last pull only pushes', async () => {
+      const { runSyncCycle, pullSync, runPushQueuePass, backfillUnknownTariffKinds } = setup();
+
+      await runSyncCycle(
+        makeDeps({}, { last_pull_completed_at: minutesAgo(5), last_full_pull_completed_at: minutesAgo(5) }),
+        'auto',
+      );
+
+      expect(pullSync).not.toHaveBeenCalled();
+      expect(backfillUnknownTariffKinds).not.toHaveBeenCalled();
+      expect(runPushQueuePass).toHaveBeenCalledTimes(1);
+    });
+
+    it('an automatic cycle does a light pull once the pull interval has passed', async () => {
+      const { runSyncCycle, pullSync } = setup();
+      const deps = makeDeps(
+        {},
+        { last_pull_completed_at: minutesAgo(20), last_full_pull_completed_at: minutesAgo(60) },
+      );
+
+      await runSyncCycle(deps, 'auto');
+
+      expect(pullSync).toHaveBeenCalledWith(deps, { full: false });
+    });
+
+    it('an automatic cycle does a full pull once the full interval has passed', async () => {
+      const { runSyncCycle, pullSync } = setup();
+      const deps = makeDeps(
+        {},
+        { last_pull_completed_at: minutesAgo(20), last_full_pull_completed_at: minutesAgo(7 * 60) },
+      );
+
+      await runSyncCycle(deps, 'auto');
+
+      expect(pullSync).toHaveBeenCalledWith(deps, { full: true });
+    });
+
+    it('a manual cycle pulls in full well before the automatic intervals, but not twice within a minute', async () => {
+      const { runSyncCycle, pullSync } = setup();
+      const deps = makeDeps(
+        {},
+        { last_pull_completed_at: minutesAgo(2), last_full_pull_completed_at: minutesAgo(30) },
+      );
+      await runSyncCycle(deps, 'manual');
+      expect(pullSync).toHaveBeenCalledWith(deps, { full: true });
+
+      pullSync.mockClear();
+      await runSyncCycle(
+        makeDeps({}, { last_pull_completed_at: new Date().toISOString() }),
+        'manual',
+      );
+      expect(pullSync).not.toHaveBeenCalled();
+    });
+
+    it('treats an unreadable or future timestamp as due', async () => {
+      const { runSyncCycle, pullSync } = setup();
+      const deps = makeDeps(
+        {},
+        { last_pull_completed_at: 'garbage', last_full_pull_completed_at: minutesAgo(-60) },
+      );
+
+      await runSyncCycle(deps, 'auto');
+
+      expect(pullSync).toHaveBeenCalledWith(deps, { full: true });
+    });
   });
 
   it('single-flight: a second concurrent call to runSyncCycle while one is running is a no-op', async () => {
@@ -97,7 +196,7 @@ describe('syncCycle', () => {
 
     const { runSyncCycle } = require('./syncCycle');
 
-    const mockDeps = {} as PullSyncDeps;
+    const mockDeps = makeDeps();
 
     const first = runSyncCycle(mockDeps);
     const second = runSyncCycle(mockDeps);
@@ -119,7 +218,7 @@ describe('syncCycle', () => {
 
     const { runSyncCycle } = require('./syncCycle');
 
-    const mockDeps = {} as PullSyncDeps;
+    const mockDeps = makeDeps();
 
     // First cycle
     await runSyncCycle(mockDeps);
@@ -143,7 +242,7 @@ describe('syncCycle', () => {
 
     const { runSyncCycle } = require('./syncCycle');
 
-    const mockDeps = {} as PullSyncDeps;
+    const mockDeps = makeDeps();
 
     // First call throws — should reject
     await expect(runSyncCycle(mockDeps)).rejects.toThrow('boom');
@@ -166,7 +265,7 @@ describe('syncCycle', () => {
     });
 
     const { runSyncCycle } = require('./syncCycle');
-    const mockDeps = {} as PullSyncDeps;
+    const mockDeps = makeDeps();
 
     await expect(runSyncCycle(mockDeps)).rejects.toThrow('boom');
 
@@ -183,7 +282,7 @@ describe('syncCycle', () => {
     runPushQueuePass.mockImplementation(async () => {});
 
     const { runSyncCycle } = require('./syncCycle');
-    const mockDeps = { db: 'mock-db' } as unknown as PullSyncDeps;
+    const mockDeps = makeDeps({ db: 'mock-db' });
 
     await runSyncCycle(mockDeps);
 
@@ -213,7 +312,7 @@ describe('syncCycle', () => {
       });
 
     const { runSyncCycle } = require('./syncCycle');
-    await runSyncCycle({} as PullSyncDeps);
+    await runSyncCycle(makeDeps());
 
     expect(callOrder).toEqual(['pullSync', 'push', 'backfill', 'push', 'backfill', 'push']);
   });
@@ -231,7 +330,7 @@ describe('syncCycle', () => {
     }));
 
     const { runSyncCycle } = require('./syncCycle');
-    await runSyncCycle({} as PullSyncDeps);
+    await runSyncCycle(makeDeps());
 
     expect(backfillUnknownTariffKinds).toHaveBeenCalledTimes(1);
   });
@@ -248,7 +347,7 @@ describe('syncCycle', () => {
     });
 
     const { runSyncCycle } = require('./syncCycle');
-    await expect(runSyncCycle({} as PullSyncDeps)).resolves.toBeUndefined();
+    await expect(runSyncCycle(makeDeps())).resolves.toBeUndefined();
     consoleErrorSpy.mockRestore();
   });
 });
@@ -347,7 +446,7 @@ describe('syncCycle + pushQueue integration: shared single-flight lock', () => {
     const { runSyncCycle } = require('./syncCycle');
     const { pushQueue } = require('./pushQueue');
 
-    const mockDeps = {} as PullSyncDeps;
+    const mockDeps = makeDeps();
 
     // Start the cycle: it acquires the shared lock and is now blocked inside
     // pullSync, i.e. BEFORE its own push phase has run — exactly the window

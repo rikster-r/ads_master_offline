@@ -117,7 +117,7 @@ describe('useNetworkSync', () => {
     });
 
     expect(createPullSyncDeps).toHaveBeenCalledWith('a-token');
-    expect(runSyncCycle).toHaveBeenCalledWith(FAKE_DEPS);
+    expect(runSyncCycle).toHaveBeenCalledWith(FAKE_DEPS, 'auto');
   });
 
   it('does not call runSyncCycle on mount when offline, even with token and completed download', async () => {
@@ -181,7 +181,7 @@ describe('useNetworkSync', () => {
     });
 
     expect(createPullSyncDeps).toHaveBeenCalledWith('a-token');
-    expect(runSyncCycle).toHaveBeenCalledWith(FAKE_DEPS);
+    expect(runSyncCycle).toHaveBeenCalledWith(FAKE_DEPS, 'auto');
   });
 
   it('does not call runSyncCycle on an offline -> online transition when no auth token is stored', async () => {

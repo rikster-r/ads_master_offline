@@ -20,7 +20,7 @@ export const SyncStatusIndicator: React.FC = () => {
       router.push('/sync-issues');
       return;
     }
-    await maybeRunSyncCycle();
+    await maybeRunSyncCycle('manual');
   };
 
   if (status.state === 'syncing') {

@@ -105,9 +105,31 @@ describe('apiGetJson', () => {
     await jest.advanceTimersByTimeAsync(1_000);
     expect(global.fetch).toHaveBeenCalledTimes(1);
 
-    await jest.advanceTimersByTimeAsync(4_000);
+    // Both resume at the end of the cooldown, one pacing slot apart.
+    await jest.advanceTimersByTimeAsync(4_500);
     await Promise.all([first, second]);
     expect(global.fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it('spreads request starts evenly under the limit instead of bursting', async () => {
+    jest.useFakeTimers();
+    global.fetch = jest.fn().mockResolvedValue({
+      ...okResponse({ id: 1 }),
+      headers: { get: (name: string) => (name === 'X-RateLimit-Limit' ? '60' : null) },
+    }) as unknown as typeof fetch;
+
+    // Learn a limit of 60/min: ~1.1s apart at 90% of the limit.
+    await apiGetJson('https://api.test/houses/0', 'token');
+    await jest.advanceTimersByTimeAsync(2_000);
+
+    const pending = [1, 2, 3].map((id) => apiGetJson(`https://api.test/houses/${id}`, 'token'));
+    await jest.advanceTimersByTimeAsync(0);
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+    await jest.advanceTimersByTimeAsync(1_111);
+    expect(global.fetch).toHaveBeenCalledTimes(3);
+    await jest.advanceTimersByTimeAsync(1_111);
+    expect(global.fetch).toHaveBeenCalledTimes(4);
+    await Promise.all(pending);
   });
 
   it('falls back to a 60s wait when a 429 carries no Retry-After', async () => {

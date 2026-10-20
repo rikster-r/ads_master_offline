@@ -1,7 +1,8 @@
 import type { SqlExecutor } from '@/db/repositories/types';
-import { createSyncMetaRepository } from '@/db/repositories/syncMetaRepository';
-
-const LAST_PULL_COMPLETED_KEY = 'last_pull_completed_at';
+import {
+  createSyncMetaRepository,
+  LAST_PULL_COMPLETED_KEY,
+} from '@/db/repositories/syncMetaRepository';
 
 export interface SyncStatus {
   state: 'idle' | 'syncing';

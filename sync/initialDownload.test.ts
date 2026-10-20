@@ -169,7 +169,7 @@ describe('runInitialDownload', () => {
         '/organizations/7/employees': [
           { id: 55, organization_id: 7, full_name: 'Иванов', position: 'Электрик', phone: '111', note: null },
         ],
-        '/houses?per_page=100&page=1': {
+        '/houses?per_page=500&page=1': {
           data: [{ id: 100 }],
           meta: { current_page: 1, last_page: 1 },
         },
@@ -186,7 +186,7 @@ describe('runInitialDownload', () => {
     await runInitialDownload(deps, (p) => progressEvents.push(p));
 
     expect(callOrder.indexOf('/organizations')).toBeLessThan(
-      callOrder.indexOf('/houses?per_page=100&page=1'),
+      callOrder.indexOf('/houses?per_page=500&page=1'),
     );
     expect(organizationsRepo.upsertedOrganizations).toHaveLength(1);
     expect(organizationsRepo.employeesByOrg[7]).toHaveLength(1);
@@ -203,6 +203,9 @@ describe('runInitialDownload', () => {
     ).toBe(true);
 
     expect(await syncMetaRepo.get('initial_download_completed_at')).not.toBeNull();
+    // So the first sync cycle afterwards doesn't pull everything again.
+    expect(await syncMetaRepo.get('last_pull_completed_at')).not.toBeNull();
+    expect(await syncMetaRepo.get('last_full_pull_completed_at')).not.toBeNull();
   });
 
   it('paginates through all house list pages before fetching details', async () => {
@@ -215,11 +218,11 @@ describe('runInitialDownload', () => {
         '/address-types': [],
         '/resource-organizations': [],
         '/organizations': [],
-        '/houses?per_page=100&page=1': {
+        '/houses?per_page=500&page=1': {
           data: [{ id: 1 }],
           meta: { current_page: 1, last_page: 2 },
         },
-        '/houses?per_page=100&page=2': {
+        '/houses?per_page=500&page=2': {
           data: [{ id: 2 }],
           meta: { current_page: 2, last_page: 2 },
         },
@@ -250,7 +253,7 @@ describe('runInitialDownload', () => {
           const id = Number(path.replace('/houses/', ''));
           return { id } as unknown as T;
         }
-        if (path === '/houses?per_page=100&page=1') {
+        if (path === '/houses?per_page=500&page=1') {
           return { data: houseIds.map((id) => ({ id })), meta: { current_page: 1, last_page: 1 } } as unknown as T;
         }
         return [] as unknown as T;
@@ -321,7 +324,7 @@ describe('runInitialDownload', () => {
           const id = Number(path.replace('/houses/', ''));
           return { id } as unknown as T;
         }
-        if (path === '/houses?per_page=100&page=1') {
+        if (path === '/houses?per_page=500&page=1') {
           return { data: houseIds.map((id) => ({ id })), meta: { current_page: 1, last_page: 1 } } as unknown as T;
         }
         return [] as unknown as T;
@@ -358,7 +361,7 @@ describe('runInitialDownload', () => {
         '/address-types': [],
         '/resource-organizations': [],
         '/organizations': [],
-        '/houses?per_page=100&page=1': {
+        '/houses?per_page=500&page=1': {
           data: [
             { id: 1, updated_at: '2026-10-01' },
             { id: 2, updated_at: '2026-10-02' },

@@ -13,16 +13,21 @@ import {
 } from '@/db/repositories/organizationsRepository';
 import {
   createSyncMetaRepository,
+  LAST_PULL_COMPLETED_KEY,
+  LAST_FULL_PULL_COMPLETED_KEY,
   type SyncMetaRepository,
 } from '@/db/repositories/syncMetaRepository';
 import { apiGetJson } from './httpClient';
 import { mapWithConcurrency, createMutex } from './concurrency';
+import { fetchAllHouseSummaries } from './pullSync';
 
 // Network round-trips (not local DB writes) dominate download time, so detail
 // fetches run with this many in flight at once. DB writes stay serialized
 // via createMutex regardless — expo-sqlite's withTransactionAsync is not
-// safe to call concurrently on a single connection.
-const FETCH_CONCURRENCY = 8;
+// safe to call concurrently on a single connection. Kept low: the server's
+// rate limit (see sync/httpClient.ts) caps throughput anyway, so more in
+// flight only makes the bursts against the server sharper.
+const FETCH_CONCURRENCY = 4;
 
 export interface DownloadProgress {
   stage: 'lookups' | 'organizations' | 'houses';
@@ -44,23 +49,6 @@ export interface InitialDownloadDeps {
 }
 
 const INITIAL_DOWNLOAD_COMPLETED_KEY = 'initial_download_completed_at';
-
-interface PaginatedHouses {
-  data: House[];
-  meta: { current_page: number; last_page: number };
-}
-
-async function fetchAllHouseSummaries(
-  fetchJson: InitialDownloadDeps['fetchJson'],
-): Promise<House[]> {
-  const first = await fetchJson<PaginatedHouses>('/houses?per_page=100&page=1');
-  const results = [...first.data];
-  for (let page = 2; page <= first.meta.last_page; page++) {
-    const next = await fetchJson<PaginatedHouses>(`/houses?per_page=100&page=${page}`);
-    results.push(...next.data);
-  }
-  return results;
-}
 
 export async function isInitialDownloadComplete(
   syncMetaRepository: SyncMetaRepository,
@@ -136,7 +124,12 @@ export async function runInitialDownload(
     });
   }
 
-  await deps.syncMetaRepository.set(INITIAL_DOWNLOAD_COMPLETED_KEY, new Date().toISOString());
+  // Everything a full pull fetches was just downloaded, so the sync cycles
+  // that follow count from now instead of immediately pulling it all again.
+  const completedAt = new Date().toISOString();
+  await deps.syncMetaRepository.set(LAST_PULL_COMPLETED_KEY, completedAt);
+  await deps.syncMetaRepository.set(LAST_FULL_PULL_COMPLETED_KEY, completedAt);
+  await deps.syncMetaRepository.set(INITIAL_DOWNLOAD_COMPLETED_KEY, completedAt);
 }
 
 export async function createInitialDownloadDeps(token: string): Promise<InitialDownloadDeps> {

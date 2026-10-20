@@ -5,7 +5,7 @@ import * as SecureStore from 'expo-secure-store';
 import { getDb } from '@/db/client';
 import { setPushQueueFailureListener } from '@/sync/pushQueue';
 import { createPullSyncDeps } from '@/sync/pullSync';
-import { runSyncCycle } from '@/sync/syncCycle';
+import { runSyncCycle, type SyncTrigger } from '@/sync/syncCycle';
 import { isInitialDownloadComplete } from '@/sync/initialDownload';
 import { createSyncMetaRepository } from '@/db/repositories/syncMetaRepository';
 import { setOnline } from '@/sync/syncStatus';
@@ -16,9 +16,11 @@ import { setOnline } from '@/sync/syncStatus';
 // token must short-circuit here. Likewise, runInitialDownload populates the
 // very tables pullSync diffs against, so running a cycle before that first
 // download has completed would race it and do redundant/conflicting work.
+// The timer mainly retries queued edits; how often a cycle actually pulls is
+// decided in sync/syncCycle.ts.
 const SYNC_INTERVAL_MS = 5 * 60 * 1000;
 
-export async function maybeRunSyncCycle(): Promise<void> {
+export async function maybeRunSyncCycle(trigger: SyncTrigger = 'auto'): Promise<void> {
   const token = await SecureStore.getItemAsync('authToken');
   if (!token) return;
 
@@ -27,7 +29,7 @@ export async function maybeRunSyncCycle(): Promise<void> {
   if (!(await isInitialDownloadComplete(syncMetaRepository))) return;
 
   const deps = await createPullSyncDeps(token);
-  runSyncCycle(deps).catch((error) => console.error('runSyncCycle failed:', error));
+  runSyncCycle(deps, trigger).catch((error) => console.error('runSyncCycle failed:', error));
 }
 
 // Mounted once, app-wide (app/_layout.tsx), for the two triggers that don't
