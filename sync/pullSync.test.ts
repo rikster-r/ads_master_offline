@@ -125,7 +125,7 @@ describe('pullHouses', () => {
     const housesRepo = createFakeHousesRepository(localHouses);
     const db = createFakeDb([]);
     const fetchJson = buildFetchJson({
-      '/houses?per_page=500&page=1': {
+      '/houses?per_page=100&page=1': {
         data: [{ id: 1, updated_at: '2026-02-01T00:00:00Z' }],
         meta: { current_page: 1, last_page: 1 },
       },
@@ -147,7 +147,7 @@ describe('pullHouses', () => {
     const fetchJson = async <T,>(path: string): Promise<T> => {
       if (path === '/houses/1') detailFetches.push(path);
       const responses: Record<string, unknown> = {
-        '/houses?per_page=500&page=1': {
+        '/houses?per_page=100&page=1': {
           data: [{ id: 1, updated_at: '2026-01-01T00:00:00Z' }],
           meta: { current_page: 1, last_page: 1 },
         },
@@ -172,7 +172,7 @@ describe('pullHouses', () => {
     const fetchJson = async <T,>(path: string): Promise<T> => {
       if (path === '/houses/1') detailFetches.push(path);
       const responses: Record<string, unknown> = {
-        '/houses?per_page=500&page=1': {
+        '/houses?per_page=100&page=1': {
           data: [{ id: 1, updated_at: '2026-02-01T00:00:00Z' }], // differs from local
           meta: { current_page: 1, last_page: 1 },
         },
@@ -194,7 +194,7 @@ describe('pullHouses', () => {
     housesRepo.getDirtyFlagsByServerId = async () => [{ server_id: 1, dirty: 0 }];
     const db = createFakeDb([]);
     const fetchJson = buildFetchJson({
-      '/houses?per_page=500&page=1': {
+      '/houses?per_page=100&page=1': {
         data: [{ id: 1, updated_at: '2026-02-01T00:00:00Z' }],
         meta: { current_page: 1, last_page: 1 },
       },
@@ -214,7 +214,7 @@ describe('pullHouses', () => {
     housesRepo.getServerIdsWithUnknownTariffKind = async () => [1];
     const db = createFakeDb([]);
     const fetchJson = buildFetchJson({
-      '/houses?per_page=500&page=1': {
+      '/houses?per_page=100&page=1': {
         data: [{ id: 1, updated_at: '2026-01-01T00:00:00Z' }],
         meta: { current_page: 1, last_page: 1 },
       },
@@ -229,7 +229,7 @@ describe('pullHouses', () => {
     const housesRepo = createFakeHousesRepository([]);
     const db = createFakeDbWithPendingDeletes({ house: [42] });
     const fetchJson = buildFetchJson({
-      '/houses?per_page=500&page=1': {
+      '/houses?per_page=100&page=1': {
         data: [{ id: 42, updated_at: '2026-02-01T00:00:00Z' }],
         meta: { current_page: 1, last_page: 1 },
       },
@@ -244,7 +244,7 @@ describe('pullHouses', () => {
     const housesRepo = createFakeHousesRepository([]);
     const db = createFakeDb([]);
     const fetchJson = buildFetchJson({
-      '/houses?per_page=500&page=1': {
+      '/houses?per_page=100&page=1': {
         data: [{ id: 42, updated_at: '2026-02-01T00:00:00Z' }],
         meta: { current_page: 1, last_page: 1 },
       },
@@ -263,7 +263,7 @@ describe('pullHouses', () => {
     const housesRepo = createFakeHousesRepository(localHouses);
     const db = createFakeDb([]);
     const fetchJson = buildFetchJson({
-      '/houses?per_page=500&page=1': {
+      '/houses?per_page=100&page=1': {
         data: [],
         meta: { current_page: 1, last_page: 1 },
       },
@@ -289,7 +289,7 @@ describe('pullHouses', () => {
     ];
     const db = createFakeDb(pendingOps);
     const fetchJson = buildFetchJson({
-      '/houses?per_page=500&page=1': {
+      '/houses?per_page=100&page=1': {
         data: [],
         meta: { current_page: 1, last_page: 1 },
       },
@@ -1261,7 +1261,7 @@ describe('pullSync', () => {
       '/organizations': [{ id: 1, name: 'Acme' }],
       '/organizations/1': orgDetail,
       '/organizations/1/employees': [],
-      '/houses?per_page=500&page=1': {
+      '/houses?per_page=100&page=1': {
         data: [{ id: 5, updated_at: '2026-02-01T00:00:00Z' }],
         meta: { current_page: 1, last_page: 1 },
       },
@@ -1270,7 +1270,7 @@ describe('pullSync', () => {
     const fetchJson = async <T,>(path: string): Promise<T> => {
       if (!(path in responses)) throw new Error(`Unexpected path in test: ${path}`);
       if (path === '/organizations') callOrder.push('organizations');
-      if (path === '/houses?per_page=500&page=1') callOrder.push('houses');
+      if (path === '/houses?per_page=100&page=1') callOrder.push('houses');
       return responses[path] as T;
     };
 
@@ -1347,7 +1347,7 @@ describe('pullSync', () => {
       '/organizations': [{ id: 1, name: 'Known' }, newOrg],
       '/organizations/2': newOrg,
       '/organizations/2/employees': [],
-      '/houses?per_page=500&page=1': { data: [], meta: { current_page: 1, last_page: 1 } },
+      '/houses?per_page=100&page=1': { data: [], meta: { current_page: 1, last_page: 1 } },
     };
     const fetchJson = async <T,>(path: string): Promise<T> => {
       if (!(path in responses)) throw new Error(`Unexpected path in test: ${path}`);
@@ -1374,7 +1374,7 @@ describe('pullSync', () => {
     );
 
     expect(requested.sort()).toEqual(
-      ['/houses?per_page=500&page=1', '/organizations', '/organizations/2', '/organizations/2/employees'].sort(),
+      ['/houses?per_page=100&page=1', '/organizations', '/organizations/2', '/organizations/2/employees'].sort(),
     );
     expect(organizationsRepo.upserted).toEqual([newOrg]);
     expect(syncMetaRepository.setCalls.map((c) => c.key)).toEqual(['last_pull_completed_at']);

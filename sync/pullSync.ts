@@ -26,11 +26,8 @@ import { mapWithConcurrency, createMutex } from './concurrency';
 // network round-trips dominate here, DB writes stay serialized via createMutex.
 const FETCH_CONCURRENCY = 4;
 
-// Every pull walks the whole house list (~10k houses), so the page size sets
-// how many requests that takes: 20 at 500 rather than 100 at 100. Should the
-// server cap per_page lower, meta.last_page reflects the cap and the loop
-// still covers every page.
-const HOUSES_PAGE_SIZE = 500;
+// The server's maximum.
+const HOUSES_PAGE_SIZE = 100;
 
 interface PaginatedHouses {
   data: House[];

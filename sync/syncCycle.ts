@@ -17,7 +17,7 @@ const HOUR_MS = 60 * MINUTE_MS;
 // (hooks/useNetworkSync.ts). 'manual': the user tapping the sync button.
 export type SyncTrigger = 'auto' | 'manual';
 
-// A light pull is the house list (~20 pages) plus a detail request per
+// A light pull is the house list (~100 pages) plus a detail request per
 // changed house; a full pull adds the lookups and two requests for EVERY
 // organization. Run on every trigger, from every device, that added up to
 // far more than the server could take — so pulls are spaced out by these
