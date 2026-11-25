@@ -69,11 +69,19 @@ function resolveMaintenanceTo(
 }
 
 // The backend returns date_maintenance_to: null for a contract without an end
-// date. A house with no tariff at all (house_tariff: null) is not open-ended.
+// date. A house with no tariff at all (house_tariff: null) is not open-ended,
+// and neither is an empty tariff row (no start date either) — the server
+// returns those for houses that were never put under contract and doesn't
+// count them as active (is_active=true), so treating them as open-ended
+// inflated the offline "active" count. See
+// db/migrations/006_tariff_open_ended_requires_start.ts.
 export function isOpenEndedTariff(
-  tariff: Pick<HouseTariff, 'date_maintenance_to'> | null | undefined,
+  tariff:
+    | { date_maintenance_from?: string | null; date_maintenance_to?: string | null }
+    | null
+    | undefined,
 ): boolean {
-  return tariff != null && !tariff.date_maintenance_to;
+  return tariff != null && !!tariff.date_maintenance_from && !tariff.date_maintenance_to;
 }
 
 export interface ExceptServiceTimeRow {

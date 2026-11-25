@@ -11,6 +11,7 @@ import { fetcherWithToken } from '@/lib/fetcher';
 import { generateLocalId } from '@/lib/uuid';
 import { getDb } from '@/db/client';
 import { createOrganizationsRepository } from '@/db/repositories/organizationsRepository';
+import { isOpenEndedTariff } from '@/db/repositories/houseMappers';
 import { buildFullAddress } from '@/lib/houses';
 import { queueOperation } from '@/sync/queueOperation';
 
@@ -542,7 +543,7 @@ const CreateHouseScreen = () => {
               payload.info.houseTariff.date_maintenance_to,
               formData.info.houseTariff.rate ? 1 : 0,
               formData.info.houseTariff.sum_rate?.trim() || null,
-              payload.info.houseTariff.date_maintenance_to ? 0 : 1,
+              isOpenEndedTariff(payload.info.houseTariff) ? 1 : 0,
             ],
           );
         },

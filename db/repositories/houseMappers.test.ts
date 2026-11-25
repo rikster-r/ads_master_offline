@@ -134,13 +134,34 @@ describe('mapHouseSummaryRow', () => {
 });
 
 describe('isOpenEndedTariff', () => {
-  it('is true for a tariff whose end date is null', () => {
-    expect(isOpenEndedTariff({ date_maintenance_to: null as unknown as string })).toBe(true);
+  it('is true for a started tariff whose end date is null', () => {
+    expect(
+      isOpenEndedTariff({ date_maintenance_from: '01.01.2026 00:00', date_maintenance_to: null }),
+    ).toBe(true);
+  });
+
+  it('is false for an empty tariff row with neither a start nor an end date', () => {
+    // The server returns these for houses never put under contract and
+    // excludes them from is_active=true.
+    expect(isOpenEndedTariff({ date_maintenance_from: null, date_maintenance_to: null })).toBe(
+      false,
+    );
+    expect(isOpenEndedTariff({ date_maintenance_from: '', date_maintenance_to: '' })).toBe(false);
   });
 
   it('is false for a tariff with a real end date, including one ending today', () => {
-    expect(isOpenEndedTariff({ date_maintenance_to: '31.12.2026 23:59' })).toBe(false);
-    expect(isOpenEndedTariff({ date_maintenance_to: '16.10.2026 00:00' })).toBe(false);
+    expect(
+      isOpenEndedTariff({
+        date_maintenance_from: '01.01.2026 00:00',
+        date_maintenance_to: '31.12.2026 23:59',
+      }),
+    ).toBe(false);
+    expect(
+      isOpenEndedTariff({
+        date_maintenance_from: '01.01.2026 00:00',
+        date_maintenance_to: '16.10.2026 00:00',
+      }),
+    ).toBe(false);
   });
 
   it('is false when the house has no tariff at all', () => {
