@@ -2,7 +2,6 @@ import { GeistText } from '@/components/GeistText';
 import { useUser } from '@/context/currentUser';
 import { useHouseDetails } from '@/hooks/useHouseDetails';
 import { isAdmin } from '@/lib/roles';
-import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams } from 'expo-router';
 import React from 'react';
 import {
@@ -12,6 +11,8 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+const yesNo = (value: boolean | null | undefined) => (value ? 'Да' : 'Нет');
 
 const ViewHouseExtra = () => {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -30,17 +31,14 @@ const ViewHouseExtra = () => {
 
   if (!house) return null;
 
-  const facilities = [
-    { key: 'barrier', label: 'Шлагбаум', value: house.barrier },
-    { key: 'basement', label: 'Подвал', value: house.basement },
-    { key: 'technical_floor', label: 'Техэтаж', value: house.technical_floor },
-    { key: 'vru', label: 'ВРУ', value: house.vru },
-    { key: 'dhw', label: 'ГВС', value: house.dhw },
-    { key: 'cws', label: 'ХВС', value: house.cws },
-    { key: 'heating_unit', label: 'Теплоузел', value: house.heating_unit },
-    { key: 'pump', label: 'Насос', value: house.pump },
-  ].filter((f) => f.value !== null);
+  // Always shown, even when false.
+  const infrastructureRows = [
+    { label: 'Наличие шлагбаума', value: yesNo(house.barrier) },
+    { label: 'Наличие подвала', value: yesNo(house.basement) },
+    { label: 'Наличие тех. этажа', value: yesNo(house.technical_floor) },
+  ];
 
+  // Shown only when filled in.
   const equipmentRows = [
     { label: 'ВРУ', value: house.vru },
     { label: 'ГВС', value: house.dhw },
@@ -48,6 +46,28 @@ const ViewHouseExtra = () => {
     { label: 'Теплоузел', value: house.heating_unit },
     { label: 'Насосная', value: house.pump },
   ].filter((item) => item.value);
+
+  const renderTable = (rows: { label: string; value: string | null }[]) => (
+    <View style={styles.table}>
+      {rows.map((item, index) => (
+        <View
+          key={item.label}
+          style={[styles.tableRow, index > 0 && styles.tableRowBorder]}
+        >
+          <View style={styles.tableCellLeft}>
+            <GeistText weight={500} style={styles.tableCellText}>
+              {item.label}
+            </GeistText>
+          </View>
+          <View style={styles.tableCellRight}>
+            <GeistText weight={600} style={styles.tableCellText}>
+              {item.value}
+            </GeistText>
+          </View>
+        </View>
+      ))}
+    </View>
+  );
 
   return (
     <ScrollView
@@ -58,52 +78,19 @@ const ViewHouseExtra = () => {
       ]}
       showsVerticalScrollIndicator={false}
     >
-      {facilities.length > 0 ? (
+      <View style={styles.card}>
+        <GeistText weight={600} style={styles.sectionTitle}>
+          Инфраструктура
+        </GeistText>
+        {renderTable(infrastructureRows)}
+      </View>
+
+      {equipmentRows.length > 0 && (
         <View style={styles.card}>
           <GeistText weight={600} style={styles.sectionTitle}>
-            Прочее
+            Оборудование
           </GeistText>
-          <View style={styles.facilitiesGrid}>
-            {facilities.map((facility) => (
-              <View
-                key={facility.key}
-                style={[
-                  styles.facilityBadge,
-                  facility.value && styles.facilityBadgeActive,
-                ]}
-              >
-                <GeistText
-                  weight={500}
-                  style={[
-                    styles.facilityText,
-                    facility.value && styles.facilityTextActive,
-                  ]}
-                >
-                  {facility.label}
-                </GeistText>
-              </View>
-            ))}
-          </View>
-
-          {equipmentRows.map((item, index) => (
-            <View
-              key={item.label}
-              style={[styles.infoRow, index === 0 && styles.infoRowWithBorder]}
-            >
-              <GeistText weight={400} style={styles.infoLabel}>
-                {item.label}
-              </GeistText>
-              <GeistText weight={600} style={[styles.infoValue, { maxWidth: '60%' }]}>
-                {item.value}
-              </GeistText>
-            </View>
-          ))}
-        </View>
-      ) : (
-        <View style={styles.card}>
-          <GeistText weight={400} style={styles.emptyText}>
-            Нет дополнительной информации
-          </GeistText>
+          {renderTable(equipmentRows)}
         </View>
       )}
     </ScrollView>
@@ -142,59 +129,35 @@ const styles = StyleSheet.create({
     color: '#18181B',
     marginBottom: 16,
   },
-  facilitiesGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginBottom: 4,
-  },
-  facilityBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 16,
+  table: {
     borderWidth: 1,
-    backgroundColor: '#FAFAFA',
     borderColor: '#E4E4E7',
-    gap: 6,
+    borderRadius: 8,
+    overflow: 'hidden',
   },
-  facilityBadgeActive: {
-    backgroundColor: '#F0FDF4',
-    borderColor: '#BBF7D0',
-  },
-  facilityText: {
-    fontSize: 13,
-    color: '#A1A1AA',
-  },
-  facilityTextActive: {
-    color: '#15803D',
-  },
-  infoRow: {
+  tableRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+  },
+  tableRowBorder: {
+    borderTopWidth: 1,
+    borderTopColor: '#E4E4E7',
+  },
+  tableCellLeft: {
+    flex: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRightWidth: 1,
+    borderRightColor: '#E4E4E7',
+    backgroundColor: '#FAFAFA',
+  },
+  tableCellRight: {
+    flex: 1,
+    paddingHorizontal: 12,
     paddingVertical: 10,
   },
-  infoRowWithBorder: {
-    borderTopWidth: 1,
-    borderTopColor: '#F1F1F1',
-    marginTop: 10,
-  },
-  infoLabel: {
-    fontSize: 14,
-    color: '#52525B',
-  },
-  infoValue: {
+  tableCellText: {
     fontSize: 14,
     color: '#18181B',
-    textAlign: 'right',
-  },
-  emptyText: {
-    fontSize: 15,
-    color: '#71717A',
-    textAlign: 'center',
-    paddingVertical: 8,
   },
 });
 

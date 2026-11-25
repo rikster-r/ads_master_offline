@@ -45,14 +45,6 @@ const ViewHouseInfo = () => {
 
   if (!house) return null;
 
-  const equipmentRows = [
-    { label: 'ВРУ', value: house.vru },
-    { label: 'ГВС', value: house.dhw },
-    { label: 'ХВС', value: house.cws },
-    { label: 'Теплоузел', value: house.heating_unit },
-    { label: 'Насосная', value: house.pump },
-  ].filter((item) => item.value);
-
   return (
     <ScrollView
       style={styles.scrollView}
@@ -364,34 +356,6 @@ const ViewHouseInfo = () => {
           </GeistText>
         </View>
       )}
-
-      {/* Extra */}
-      {equipmentRows.length > 0 && (
-        <View style={styles.card}>
-          <GeistText weight={600} style={styles.sectionTitle}>
-            Прочее
-          </GeistText>
-          <View style={styles.table}>
-            {equipmentRows.map((item, index) => (
-              <View
-                key={item.label}
-                style={[styles.tableRow, index > 0 && styles.tableRowBorder]}
-              >
-                <View style={styles.tableCellLeft}>
-                  <GeistText weight={500} style={styles.tableCellText}>
-                    {item.label}
-                  </GeistText>
-                </View>
-                <View style={styles.tableCellRight}>
-                  <GeistText weight={600} style={styles.tableCellText}>
-                    {item.value}
-                  </GeistText>
-                </View>
-              </View>
-            ))}
-          </View>
-        </View>
-      )}
     </ScrollView>
   );
 };
@@ -635,36 +599,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#18181B',
     textAlign: 'right',
-  },
-  table: {
-    borderWidth: 1,
-    borderColor: '#E4E4E7',
-    borderRadius: 8,
-    overflow: 'hidden',
-  },
-  tableRow: {
-    flexDirection: 'row',
-  },
-  tableRowBorder: {
-    borderTopWidth: 1,
-    borderTopColor: '#E4E4E7',
-  },
-  tableCellLeft: {
-    flex: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRightWidth: 1,
-    borderRightColor: '#E4E4E7',
-    backgroundColor: '#FAFAFA',
-  },
-  tableCellRight: {
-    flex: 2,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-  },
-  tableCellText: {
-    fontSize: 14,
-    color: '#18181B',
   },
 });
 

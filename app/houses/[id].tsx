@@ -1,3 +1,4 @@
+import ViewHouseExtra from '@/components/houses/viewHouseTabs/ViewExtra';
 import ViewHouseFiles from '@/components/houses/viewHouseTabs/ViewFiles';
 import ViewHouseInfo from '@/components/houses/viewHouseTabs/ViewInfo';
 import ViewHouseOrganization from '@/components/houses/viewHouseTabs/ViewOrganization';
@@ -46,6 +47,7 @@ const HouseDetailPage = () => {
     () => [
       { key: 'info', label: 'Инфо' },
       ...(canViewFullInfo ? [{ key: 'oo', label: 'ОО' }] : []),
+      { key: 'other', label: 'Прочее' },
       { key: 'files', label: 'Файлы' },
     ],
     [canViewFullInfo],
@@ -158,6 +160,9 @@ const HouseDetailPage = () => {
                 </View>,
               ]
             : []),
+          <View key="other" style={{ flex: 1 }}>
+            <ViewHouseExtra />
+          </View>,
           <View key="files" style={{ flex: 1 }}>
             <ViewHouseFiles />
           </View>,
